@@ -117,7 +117,10 @@ import com.example.ui.components.MomiVideoPlayer
 import com.example.ui.components.PostMediaImage
 import com.example.ui.components.StoryColorBackground
 import com.example.ui.components.StoryOverlayPlacementBox
+import com.example.ui.components.VideoNormalizationInfoTooltip
+import com.example.ui.components.VideoPreviewOptimizationOverlay
 import com.example.util.MediaAssets
+import com.example.util.VideoSourceMetadata
 import com.example.util.StoryBackgroundCatalog
 import com.example.util.StoryTextOverlayStyle
 import com.example.util.StudioMusicCatalog
@@ -226,6 +229,31 @@ fun CreatePostScreen(
     var selectedCommunityName by remember { mutableStateOf(initialCommunityName) }
     var isProcessingMedia by remember { mutableStateOf(false) }
     var isPublishing by remember { mutableStateOf(false) }
+    var videoSourceMeta by remember { mutableStateOf<VideoSourceMetadata?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(localVideoPath) {
+        val path = localVideoPath
+        videoSourceMeta = if (!path.isNullOrBlank()) {
+            withContext(Dispatchers.IO) {
+                MediaAssets.extractVideoSourceMetadata(path)
+            }
+        } else {
+            null
+        }
+    }
+
+    val videoOptimizationEstimate = remember(videoSourceMeta, videoDurationMs, isStoryMode) {
+        videoSourceMeta?.let { meta ->
+            val effectiveMs = if (isStoryMode && videoDurationMs > 0L) {
+                minOf(videoDurationMs, MediaAssets.MAX_STORY_VIDEO_DURATION_MS)
+            } else if (videoDurationMs > 0L) {
+                videoDurationMs
+            } else {
+                meta.durationMs
+            }
+            MediaAssets.estimateVideoOptimization(meta, effectiveDurationMs = effectiveMs)
+        }
+    }
 
     val availableCreators = remember(creators, currentUserId) {
         creators.filter { it.userId != currentUserId && it.username.isNotBlank() }
@@ -771,6 +799,19 @@ fun CreatePostScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
+                    }
+                    videoOptimizationEstimate?.let { estimate ->
+                        VideoPreviewOptimizationOverlay(
+                            estimate = estimate,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(
+                                    start = 10.dp,
+                                    end = 64.dp,
+                                    bottom = if (hasSelectedMusic) 44.dp else 10.dp
+                                ),
+                            testTag = "studio_video_preview_optimization_overlay"
+                        )
                     }
                 } else if (!isStoryMode && allSelectedPhotoPaths.size > 1) {
                     val pagerState = rememberPagerState(pageCount = { allSelectedPhotoPaths.size })
@@ -1319,6 +1360,10 @@ fun CreatePostScreen(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+                VideoNormalizationInfoTooltip(
+                    testTag = "create_post_video_normalization_tooltip"
+                )
                 if (mediaValidationMessage != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Box(

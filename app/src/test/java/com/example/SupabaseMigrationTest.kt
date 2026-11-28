@@ -695,6 +695,60 @@ class SupabaseMigrationTest {
         assertTrue(planLong.shouldTranscode)
         assertEquals(com.example.util.MediaAssets.NORMALIZED_LONG_VIDEO_BITRATE, planLong.targetBitrateBps)
     }
+
+    @Test
+    fun videoOptimizationEstimateAndFileSizeFormattingWork() {
+        val portrait1080p60 = com.example.util.VideoSourceMetadata(
+            widthPx = 1920,
+            heightPx = 1080,
+            rotationDegrees = 90,
+            frameRateFps = 60f,
+            bitrateBps = 12_000_000L,
+            durationMs = 60_000L,
+            mimeType = "video/hevc",
+            fileSizeBytes = 90_000_000L,
+            fileExtension = "mov"
+        )
+        val estPortrait = com.example.util.MediaAssets.estimateVideoOptimization(portrait1080p60)
+        assertTrue(estPortrait.willTranscode)
+        assertEquals(1080, estPortrait.sourceWidthPx)
+        assertEquals(1920, estPortrait.sourceHeightPx)
+        assertEquals(720, estPortrait.targetWidthPx)
+        assertEquals(1280, estPortrait.targetHeightPx)
+        assertEquals(30f, estPortrait.targetFps)
+        assertTrue(estPortrait.estimatedOutputBytes in 15_000_000L..20_000_000L)
+
+        // Story 30s trim halves duration and reduces estimated size proportionally
+        val estTrimmed = com.example.util.MediaAssets.estimateVideoOptimization(portrait1080p60, effectiveDurationMs = 30_000L)
+        assertTrue(estTrimmed.estimatedOutputBytes in 7_500_000L..10_000_000L)
+        assertTrue(estTrimmed.estimatedOutputBytes < estPortrait.estimatedOutputBytes)
+
+        val compliantClip = com.example.util.VideoSourceMetadata(
+            widthPx = 1280,
+            heightPx = 720,
+            rotationDegrees = 0,
+            frameRateFps = 30f,
+            bitrateBps = 2_000_000L,
+            durationMs = 20_000L,
+            mimeType = "video/avc",
+            fileSizeBytes = 5_242_880L,
+            fileExtension = "mp4"
+        )
+        val estCompliant = com.example.util.MediaAssets.estimateVideoOptimization(compliantClip)
+        assertFalse(estCompliant.willTranscode)
+        assertEquals(1280, estCompliant.targetWidthPx)
+        assertEquals(720, estCompliant.targetHeightPx)
+        assertEquals(5_242_880L, estCompliant.estimatedOutputBytes)
+
+        assertEquals("--", com.example.util.MediaAssets.formatFileSize(0L))
+        assertEquals("512 B", com.example.util.MediaAssets.formatFileSize(512L))
+        assertEquals("500 KB", com.example.util.MediaAssets.formatFileSize(500L * 1024L))
+        assertEquals("5.0 MB", com.example.util.MediaAssets.formatFileSize(5_242_880L))
+        assertEquals("1.50 GB", com.example.util.MediaAssets.formatFileSize(1_610_612_736L))
+        assertEquals("30 fps", com.example.util.MediaAssets.formatFrameRate(30f))
+        assertEquals("29.9 fps", com.example.util.MediaAssets.formatFrameRate(29.94f))
+    }
 }
+
 
 

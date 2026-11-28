@@ -117,6 +117,7 @@ import com.example.ui.components.FollowListBottomSheet
 import com.example.ui.components.LumaAvatar
 import com.example.ui.components.MomiStartIoSession
 import com.example.ui.components.PostMediaImage
+import com.example.ui.components.VideoNormalizationInfoTooltip
 import com.example.ui.theme.AppColorScheme
 import com.example.ui.theme.ThemePreference
 import com.example.util.MediaAssets
@@ -2590,6 +2591,12 @@ private fun ShowcaseAccountsManagerSheet(
                             )
                         }
                     }
+                }
+
+                if (publishMode != "POST" || pickedVideoPath != null) {
+                    VideoNormalizationInfoTooltip(
+                        testTag = "showcase_video_normalization_tooltip"
+                    )
                 }
 
                 if (publishMode == "STORY") {

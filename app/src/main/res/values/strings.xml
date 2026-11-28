@@ -30,4 +30,12 @@
     <string name="post_comment_action">Post</string>
     <string name="notifications_title">Notifications</string>
     <string name="messages_title">Messages</string>
+    <string name="video_normalization_hint">Auto-optimized up to 720p · 30 fps MP4</string>
+    <string name="video_normalization_tooltip_title">Why Momi normalizes video</string>
+    <string name="video_normalization_tooltip_body">Normalizing for smooth playback: adjusting resolution (up to 720p) and frame rate (up to 30 fps) to ensure compatibility and reliable server sync across all devices.</string>
+    <string name="video_normalization_info_cd">Why videos are normalized before upload</string>
+    <string name="video_normalization_tooltip_dismiss">Got it</string>
+    <string name="video_preview_opt_tooltip_title">Video Optimization Details</string>
+    <string name="video_preview_opt_cd">View video resolution, frame rate, and estimated size after transcoding</string>
 </resources>
+

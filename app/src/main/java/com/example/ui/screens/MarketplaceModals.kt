@@ -82,6 +82,7 @@ import com.example.data.model.UserProfile
 import com.example.ui.components.LumaAvatar
 import com.example.ui.components.MomiVideoPlayer
 import com.example.ui.components.PostMediaImage
+import com.example.ui.components.VideoNormalizationInfoTooltip
 import com.example.util.MediaAssets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -669,6 +670,10 @@ internal fun MerchantStudioSheet(
                         Text(if (localVideoPath != null) "Video Added" else "Add Video", maxLines = 1)
                     }
                 }
+
+                VideoNormalizationInfoTooltip(
+                    testTag = "marketplace_video_normalization_tooltip"
+                )
 
                 if (selectedImagePaths.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

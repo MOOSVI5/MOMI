@@ -93,6 +93,19 @@ data class NormalizedVideoResult(
     val durationMs: Long = 0L
 )
 
+data class VideoOptimizationEstimate(
+    val sourceWidthPx: Int = 0,
+    val sourceHeightPx: Int = 0,
+    val sourceFps: Float = 0f,
+    val sourceSizeBytes: Long = 0L,
+    val targetWidthPx: Int = 0,
+    val targetHeightPx: Int = 0,
+    val targetFps: Float = 0f,
+    val estimatedOutputBytes: Long = 0L,
+    val targetBitrateBps: Int = 0,
+    val willTranscode: Boolean = false
+)
+
 data class ExtractedVideoMedia(
     val localVideoPath: String,
     val thumbnailPath: String?,
@@ -798,6 +811,93 @@ object MediaAssets {
             targetFps = NORMALIZED_TARGET_FPS,
             targetBitrateBps = targetBitrate
         )
+    }
+
+    fun estimateVideoOptimization(
+        meta: VideoSourceMetadata,
+        effectiveDurationMs: Long = meta.durationMs
+    ): VideoOptimizationEstimate {
+        val plan = computeVideoNormalizationPlan(meta)
+        val orientedW = meta.orientedWidthPx
+        val orientedH = meta.orientedHeightPx
+        val resolvedDurationMs = effectiveDurationMs.coerceAtLeast(0L).let {
+            if (it > 0L) it else meta.durationMs.coerceAtLeast(0L)
+        }
+
+        val targetW: Int
+        val targetH: Int
+        val targetFps: Float
+        if (!plan.shouldTranscode) {
+            targetW = orientedW
+            targetH = orientedH
+            targetFps = meta.frameRateFps
+        } else {
+            targetH = plan.targetOutputHeightPx
+            targetW = if (orientedW > 0 && orientedH > 0) {
+                val scaledW = ((targetH.toDouble() * orientedW.toDouble()) / orientedH.toDouble()).toInt()
+                ((scaledW / 2) * 2).coerceAtLeast(240)
+            } else {
+                0
+            }
+            targetFps = if (meta.frameRateFps > 0f) {
+                minOf(meta.frameRateFps, plan.targetFps)
+            } else {
+                plan.targetFps
+            }
+        }
+
+        val estimatedBytes = when {
+            !plan.shouldTranscode && meta.fileSizeBytes > 0L -> {
+                if (meta.durationMs > 0L && resolvedDurationMs in 1L until meta.durationMs) {
+                    ((meta.fileSizeBytes.toDouble() * resolvedDurationMs.toDouble()) / meta.durationMs.toDouble())
+                        .toLong()
+                        .coerceAtLeast(16_384L)
+                } else {
+                    meta.fileSizeBytes
+                }
+            }
+            resolvedDurationMs > 0L -> {
+                val durationSec = resolvedDurationMs / 1000.0
+                val totalBitsPerSec = plan.targetBitrateBps.toLong() + 128_000L // video + 128kbps AAC audio
+                ((totalBitsPerSec * durationSec) / 8.0 * 1.01)
+                    .toLong()
+                    .coerceAtLeast(32_768L)
+            }
+            else -> meta.fileSizeBytes
+        }
+
+        return VideoOptimizationEstimate(
+            sourceWidthPx = orientedW,
+            sourceHeightPx = orientedH,
+            sourceFps = meta.frameRateFps,
+            sourceSizeBytes = meta.fileSizeBytes,
+            targetWidthPx = targetW,
+            targetHeightPx = targetH,
+            targetFps = targetFps,
+            estimatedOutputBytes = estimatedBytes,
+            targetBitrateBps = plan.targetBitrateBps,
+            willTranscode = plan.shouldTranscode
+        )
+    }
+
+    fun formatFileSize(bytes: Long): String {
+        if (bytes <= 0L) return "--"
+        return when {
+            bytes < 1_024L -> "$bytes B"
+            bytes < 1_048_576L -> String.format(Locale.US, "%.0f KB", bytes / 1_024.0)
+            bytes < 1_073_741_824L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+            else -> String.format(Locale.US, "%.2f GB", bytes / 1_073_741_824.0)
+        }
+    }
+
+    fun formatFrameRate(fps: Float): String {
+        if (fps <= 0f) return "Auto fps"
+        val rounded = kotlin.math.round(fps * 10f) / 10f
+        return if (kotlin.math.abs(rounded - rounded.toInt()) < 0.05f) {
+            "${rounded.toInt()} fps"
+        } else {
+            String.format(Locale.US, "%.1f fps", rounded)
+        }
     }
 
     fun extractVideoSourceMetadata(localVideoPath: String): VideoSourceMetadata {
