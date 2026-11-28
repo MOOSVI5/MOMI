@@ -748,7 +748,148 @@ class SupabaseMigrationTest {
         assertEquals("30 fps", com.example.util.MediaAssets.formatFrameRate(30f))
         assertEquals("29.9 fps", com.example.util.MediaAssets.formatFrameRate(29.94f))
     }
+
+    @Test
+    fun ludoEngineEnforcesSixToExitCaptureSafeSquaresAndTwoTokenWin() {
+        var state = com.example.data.model.LudoGameState()
+        // Rolling 4 with both tokens in base yields no valid moves and passes turn to Blue (2)
+        state = com.example.data.model.LudoEngine.applyRoll(state, 4)
+        assertEquals(2, state.currentTurn)
+        assertFalse(state.hasRolled)
+
+        // Rolling 6 unlocks Blue tokens in base and grants extra turn after moving out
+        state = com.example.data.model.LudoEngine.applyRoll(state, 6)
+        assertEquals(listOf(0, 1), com.example.data.model.LudoEngine.getValidTokenIndices(state))
+        state = com.example.data.model.LudoEngine.applyMove(state, 0)
+        assertEquals(listOf(0, -1), state.p2Tokens)
+        assertEquals(2, state.currentTurn) // bonus turn on 6
+
+        // Test capture on non-safe global cell: P1 at progress 28 -> global 28, P2 at progress 2 -> global 28 (non-safe)
+        val captureSetup = com.example.data.model.LudoGameState(
+            p1Tokens = listOf(23, -1),
+            p2Tokens = listOf(2, -1),
+            currentTurn = 1,
+            diceValue = 5,
+            hasRolled = true
+        )
+        val afterCapture = com.example.data.model.LudoEngine.applyMove(captureSetup, 0)
+        assertEquals(listOf(28, -1), afterCapture.p1Tokens)
+        assertEquals(listOf(-1, -1), afterCapture.p2Tokens) // P2 sent back to base
+        assertEquals(2, afterCapture.currentTurn)
+
+        // Safe global square (e.g., global 0 = P1 progress 0 = P2 progress 26) must NOT capture
+        val safeSetup = com.example.data.model.LudoGameState(
+            p1Tokens = listOf(0, -1),
+            p2Tokens = listOf(22, -1),
+            currentTurn = 2,
+            diceValue = 4,
+            hasRolled = true
+        )
+        val afterSafeMove = com.example.data.model.LudoEngine.applyMove(safeSetup, 0)
+        assertEquals(listOf(0, -1), afterSafeMove.p1Tokens) // protected
+        assertEquals(listOf(26, -1), afterSafeMove.p2Tokens)
+
+        // Round-trip state map serialization
+        val map = com.example.data.model.LudoEngine.stateToMap(afterSafeMove)
+        val restored = com.example.data.model.LudoEngine.stateFromMap(map)
+        assertEquals(afterSafeMove.p1Tokens, restored.p1Tokens)
+        assertEquals(afterSafeMove.p2Tokens, restored.p2Tokens)
+        assertEquals(afterSafeMove.currentTurn, restored.currentTurn)
+
+        // Exact roll wins when second token hits 56
+        val winningSetup = com.example.data.model.LudoGameState(
+            p1Tokens = listOf(56, 53),
+            p2Tokens = listOf(10, 14),
+            currentTurn = 1,
+            diceValue = 3,
+            hasRolled = true
+        )
+        val wonState = com.example.data.model.LudoEngine.applyMove(winningSetup, 1)
+        assertEquals(1, wonState.winner)
+        assertEquals(listOf(56, 56), wonState.p1Tokens)
+    }
+
+    @Test
+    fun poolEngineRackPhysicsRulesAndSerializationWork() {
+        assertTrue("game_rooms" in MomiSupabaseSchema.TABLES)
+
+        val rack = com.example.data.model.PoolEngine.createInitialRack()
+        assertEquals(16, rack.size)
+        assertEquals(1, rack.count { it.isCue })
+        assertEquals(1, rack.count { it.isEight })
+        assertEquals(7, rack.count { it.isSolid })
+        assertEquals(7, rack.count { it.isStripe })
+
+        // Break & pot Solid ball #3 -> P1 gets SOLIDS and keeps turn
+        val initial = com.example.data.model.PoolGameState(balls = rack, currentTurn = 1)
+        val settledSolidPot = rack.map { if (it.number == 3) it.copy(potted = true) else it }
+        val res1 = com.example.data.model.PoolEngine.evaluateShotOutcome(
+            beforeState = initial,
+            settledBalls = settledSolidPot,
+            pottedNumbers = listOf(3),
+            firstHitBallNumber = 1
+        )
+        assertEquals(com.example.data.model.PoolGroup.SOLIDS, res1.nextState.p1Group)
+        assertEquals(com.example.data.model.PoolGroup.STRIPES, res1.nextState.p2Group)
+        assertEquals(1, res1.nextState.currentTurn)
+        assertFalse(res1.nextState.ballInHand)
+        assertEquals(0, res1.nextState.winner)
+
+        // Cue scratch foul -> P2 gets ball in hand & cue ball respawns un-potted
+        val scratched = res1.nextState.balls.map { if (it.isCue) it.copy(potted = true) else it }
+        val resFoul = com.example.data.model.PoolEngine.evaluateShotOutcome(
+            beforeState = res1.nextState,
+            settledBalls = scratched,
+            pottedNumbers = listOf(0),
+            firstHitBallNumber = 2
+        )
+        assertEquals(2, resFoul.nextState.currentTurn)
+        assertTrue(resFoul.nextState.ballInHand)
+        assertFalse(resFoul.nextState.balls.first { it.isCue }.potted)
+
+        // Early 8-ball pot by P2 (still has stripes remaining) -> P1 wins
+        val earlyEight = resFoul.nextState.balls.map { if (it.isEight) it.copy(potted = true) else it }
+        val resEarlyEight = com.example.data.model.PoolEngine.evaluateShotOutcome(
+            beforeState = resFoul.nextState,
+            settledBalls = earlyEight,
+            pottedNumbers = listOf(8),
+            firstHitBallNumber = 9
+        )
+        assertEquals(1, resEarlyEight.nextState.winner)
+
+        // Clean 8-ball pot after clearing all Stripes -> P2 wins
+        val clearedStripesBefore = resFoul.nextState.copy(
+            balls = resFoul.nextState.balls.map { if (it.isStripe) it.copy(potted = true) else it }
+        )
+        val cleanEightPot = clearedStripesBefore.balls.map { if (it.isEight) it.copy(potted = true) else it }
+        val resCleanWin = com.example.data.model.PoolEngine.evaluateShotOutcome(
+            beforeState = clearedStripesBefore,
+            settledBalls = cleanEightPot,
+            pottedNumbers = listOf(8),
+            firstHitBallNumber = 8
+        )
+        assertEquals(2, resCleanWin.nextState.winner)
+
+        // State serialization round-trip
+        val poolMap = com.example.data.model.PoolEngine.stateToMap(resFoul.nextState)
+        val restoredPool = com.example.data.model.PoolEngine.stateFromMap(poolMap)
+        assertEquals(resFoul.nextState.currentTurn, restoredPool.currentTurn)
+        assertEquals(resFoul.nextState.p1Group, restoredPool.p1Group)
+        assertEquals(resFoul.nextState.ballInHand, restoredPool.ballInHand)
+        assertEquals(16, restoredPool.balls.size)
+
+        // Verify game_rooms.sql exists and defines game_rooms
+        val gameRoomsSqlFile = listOf(
+            java.io.File("supabase/game_rooms.sql"),
+            java.io.File("../supabase/game_rooms.sql")
+        ).firstOrNull { it.exists() }
+        assertNotNull("Expected supabase/game_rooms.sql to exist", gameRoomsSqlFile)
+        val sqlText = gameRoomsSqlFile!!.readText()
+        assertTrue(sqlText.contains("public.game_rooms"))
+        assertTrue(sqlText.contains("supabase_realtime"))
+    }
 }
+
 
 
 

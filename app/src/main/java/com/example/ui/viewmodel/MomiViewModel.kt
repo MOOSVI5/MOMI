@@ -17,6 +17,8 @@ import com.example.data.model.ContentReport
 import com.example.data.model.CreditPackageOption
 import com.example.data.model.CreditTransaction
 import com.example.data.model.FollowEdge
+import com.example.data.model.GameRoom
+import com.example.data.model.GameType
 import com.example.data.model.LiveComment
 import com.example.data.model.LiveFrame
 import com.example.data.model.LiveGiftItem
@@ -46,6 +48,7 @@ import com.example.data.supabase.SupabasePrimaryBackend
 import com.example.data.supabase.SupabaseRealtimeClient
 import com.example.data.supabase.SupabaseRealtimeConnectionState
 import com.example.data.supabase.SupabaseRealtimeEvent
+import com.example.data.supabase.SupabaseRealtimeStatus
 import com.example.ui.components.AiAssistantTurn
 import com.example.ui.components.AiAssistantUiState
 import com.example.ui.theme.AppColorScheme
@@ -234,7 +237,19 @@ class MomiViewModel(
     @Volatile private var activeLiveRoomId: String? = null
     private var realtimeRefreshJob: Job? = null
     private var realtimeListenersJob: Job? = null
+    private var gameRoomPollJob: Job? = null
     @Volatile private var registeredRealtimeUid: String? = null
+
+    private val _activeGameRoom = MutableStateFlow<GameRoom?>(null)
+    val activeGameRoom: StateFlow<GameRoom?> = _activeGameRoom.asStateFlow()
+
+    private val _gameRoomError = MutableStateFlow<String?>(null)
+    val gameRoomError: StateFlow<String?> = _gameRoomError.asStateFlow()
+
+    private val _isGameRoomBusy = MutableStateFlow(false)
+    val isGameRoomBusy: StateFlow<Boolean> = _isGameRoomBusy.asStateFlow()
+
+    val gameRealtimeStatus: StateFlow<SupabaseRealtimeStatus> = realtimeClient.connectionState
 
     // Optimistic UI overlays + 12s pending mutation protection so background sync NEVER reverts recent edits
     private val optimisticPostLikes = MutableStateFlow<Map<String, Boolean>>(emptyMap())
@@ -374,10 +389,181 @@ class MomiViewModel(
                     }
                 }
             }
+            "game_rooms" -> applyRealtimeGameRoomEvent(event)
         }
-        if (table != "live_frames") {
+        if (table != "live_frames" && table != "game_rooms") {
             triggerDebouncedSupabaseRefresh()
         }
+    }
+
+    private fun applyRealtimeGameRoomEvent(event: SupabaseRealtimeEvent) {
+        val activeCode = _activeGameRoom.value?.code?.takeIf { it.isNotBlank() } ?: return
+        val type = event.eventType.uppercase()
+        if (type == "DELETE") {
+            val deletedCode = event.oldRecordJson?.optString("code")?.takeIf { it.isNotBlank() }
+                ?: event.oldRecordFields["code"]
+            if (deletedCode == activeCode) {
+                _activeGameRoom.value = null
+                _gameRoomError.value = "The online room was closed."
+            }
+            return
+        }
+        val parsed = event.recordJson?.let { supabaseClient.parseGameRoomRecord(it) }
+        if (parsed != null && parsed.code == activeCode) {
+            _activeGameRoom.value = parsed
+        } else {
+            val fallbackCode = event.recordFields["code"]
+            if (fallbackCode == activeCode) {
+                viewModelScope.launch {
+                    supabaseClient.fetchGameRoomByCode(activeCode).onSuccess { room ->
+                        if (room != null && _activeGameRoom.value?.code == activeCode) {
+                            _activeGameRoom.value = room
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun resolveGamePlayerLabel(): String {
+        val current = profile.value
+        val display = current?.displayName?.trim().takeUnless { it.isNullOrBlank() }
+            ?: initialDisplayName?.trim().takeUnless { it.isNullOrBlank() }
+            ?: current?.username?.trim().takeUnless { it.isNullOrBlank() }
+            ?: "Player"
+        return display.take(24)
+    }
+
+    private fun ensureGameRealtimeAndPolling(roomCode: String) {
+        if (supabaseClient.isConfigured()) {
+            registerDatabaseListenersOnLogin(MomiSupabaseClient.activeSession)
+        }
+        gameRoomPollJob?.cancel()
+        gameRoomPollJob = viewModelScope.launch {
+            while (true) {
+                val active = _activeGameRoom.value ?: break
+                if (active.code != roomCode) break
+                val intervalMs = if (
+                    realtimeClient.connectionState.value.state == SupabaseRealtimeConnectionState.CONNECTED
+                ) {
+                    6_000L
+                } else {
+                    2_200L
+                }
+                delay(intervalMs)
+                supabaseClient.fetchGameRoomByCode(roomCode).onSuccess { latest ->
+                    if (latest != null && _activeGameRoom.value?.code == roomCode) {
+                        _activeGameRoom.value = latest
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearGameRoomError() {
+        _gameRoomError.value = null
+    }
+
+    fun createOnlineGameRoom(
+        game: GameType,
+        initialState: Map<String, Any?>
+    ) {
+        if (!supabaseClient.isConfigured()) {
+            _gameRoomError.value = "Supabase online sync requires SUPABASE_URL & SUPABASE_ANON_KEY. Same Device & vs Computer work offline!"
+            return
+        }
+        if (_isGameRoomBusy.value) return
+        viewModelScope.launch {
+            _isGameRoomBusy.value = true
+            _gameRoomError.value = null
+            val code = (100_000..999_999).random().toString()
+            val p1Name = resolveGamePlayerLabel()
+            val result = supabaseClient.createGameRoom(
+                game = game,
+                code = code,
+                player1Name = p1Name,
+                initialState = initialState
+            )
+            result.onSuccess { created ->
+                _activeGameRoom.value = created
+                ensureGameRealtimeAndPolling(created.code)
+            }.onFailure { err ->
+                _gameRoomError.value = err.localizedMessage
+                    ?: "Could not create room. Run the game_rooms SQL in Supabase."
+            }
+            _isGameRoomBusy.value = false
+        }
+    }
+
+    fun joinOnlineGameRoom(
+        code: String,
+        expectedGame: GameType
+    ) {
+        val cleanCode = code.trim()
+        if (cleanCode.length != 6 || !cleanCode.all { it.isDigit() }) {
+            _gameRoomError.value = "Enter a valid 6-digit room code."
+            return
+        }
+        if (!supabaseClient.isConfigured()) {
+            _gameRoomError.value = "Supabase online sync requires SUPABASE_URL & SUPABASE_ANON_KEY. Same Device & vs Computer work offline!"
+            return
+        }
+        if (_isGameRoomBusy.value) return
+        viewModelScope.launch {
+            _isGameRoomBusy.value = true
+            _gameRoomError.value = null
+            val p2Name = resolveGamePlayerLabel()
+            val result = supabaseClient.joinGameRoomByCode(
+                code = cleanCode,
+                expectedGame = expectedGame,
+                player2Name = p2Name
+            )
+            result.onSuccess { joined ->
+                _activeGameRoom.value = joined
+                ensureGameRealtimeAndPolling(joined.code)
+            }.onFailure { err ->
+                _gameRoomError.value = err.localizedMessage ?: "Failed to join room $cleanCode."
+            }
+            _isGameRoomBusy.value = false
+        }
+    }
+
+    fun pushOnlineGameRoomState(
+        code: String,
+        status: String,
+        stateMap: Map<String, Any?>,
+        turn: Int,
+        winner: String
+    ) {
+        if (!supabaseClient.isConfigured()) return
+        val current = _activeGameRoom.value
+        if (current != null && current.code == code) {
+            _activeGameRoom.value = current.copy(
+                status = status,
+                stateMap = stateMap,
+                turn = turn.coerceIn(1, 2),
+                winner = winner
+            )
+        }
+        viewModelScope.launch {
+            supabaseClient.updateGameRoomState(
+                code = code,
+                status = status,
+                stateMap = stateMap,
+                turn = turn,
+                winner = winner
+            ).onFailure { err ->
+                _gameRoomError.value = "Sync warning: ${err.localizedMessage ?: "retrying"}"
+            }
+        }
+    }
+
+    fun leaveOnlineGameRoom() {
+        gameRoomPollJob?.cancel()
+        gameRoomPollJob = null
+        _activeGameRoom.value = null
+        _gameRoomError.value = null
+        _isGameRoomBusy.value = false
     }
 
     private fun applyRealtimeStoryEvent(event: SupabaseRealtimeEvent) {
@@ -672,6 +858,7 @@ class MomiViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        gameRoomPollJob?.cancel()
         realtimeRefreshJob?.cancel()
         realtimeListenersJob?.cancel()
         realtimeClient.disconnect()

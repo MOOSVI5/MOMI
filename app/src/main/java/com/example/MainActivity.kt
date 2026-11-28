@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SmartDisplay
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.AddBox
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -93,6 +95,7 @@ import com.example.auth.signOut
 import com.example.billing.PlayBillingManager
 import com.example.billing.PlayPurchaseEvent
 import com.example.data.model.CreditTransaction
+import com.example.data.model.GameType
 import com.example.data.model.Post
 import com.example.data.supabase.MomiSupabaseClient
 import com.example.ui.components.CommentsBottomSheet
@@ -107,6 +110,9 @@ import com.example.ui.components.PostEngagersBottomSheet
 import com.example.ui.screens.CommunitiesScreen
 import com.example.ui.screens.CreatePostScreen
 import com.example.ui.screens.ExploreScreen
+import com.example.ui.screens.Games.GamesHomeScreen
+import com.example.ui.screens.Games.LudoGameScreen
+import com.example.ui.screens.Games.PoolGameScreen
 import com.example.ui.screens.GoLiveScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveViewerScreen
@@ -141,6 +147,9 @@ private object LumaRoutes {
     const val EXPLORE = "explore"
     const val CREATE = "create?story={story}&pageId={pageId}&groupId={groupId}&communityName={communityName}"
     const val CLIPS = "clips"
+    const val GAMES = "games"
+    const val LUDO_GAME = "games/ludo"
+    const val POOL_GAME = "games/pool"
     const val PROFILE = "profile"
     const val WALLET = "wallet"
     const val MARKETPLACE = "marketplace"
@@ -185,6 +194,7 @@ private val PrimaryTabs = listOf(
     BottomNavTab(LumaRoutes.EXPLORE, "Search", Icons.Filled.Search, Icons.Outlined.Search, "tab_explore"),
     BottomNavTab("create?story=false", "Create", Icons.Filled.AddBox, Icons.Outlined.AddBox, "tab_create"),
     BottomNavTab(LumaRoutes.CLIPS, "Clips", Icons.Filled.SmartDisplay, Icons.Outlined.SmartDisplay, "tab_clips"),
+    BottomNavTab(LumaRoutes.GAMES, "Games", Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports, "tab_games"),
     BottomNavTab(LumaRoutes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person, "tab_profile")
 )
 
@@ -620,6 +630,7 @@ private fun LumaApp(
         LumaRoutes.HOME,
         LumaRoutes.EXPLORE,
         LumaRoutes.CLIPS,
+        LumaRoutes.GAMES,
         LumaRoutes.PROFILE
     )
 
@@ -1678,6 +1689,69 @@ private fun LumaApp(
                                     openUserProfile(uid, username, false)
                                 },
                                 onClose = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(LumaRoutes.GAMES) {
+                            GamesHomeScreen(
+                                playerName = profile?.displayName?.ifBlank { profile?.username } ?: "Challenger",
+                                isSupabaseConfigured = viewModel.isSupabaseConfigured,
+                                onPlayLudo = { navController.navigate(LumaRoutes.LUDO_GAME) },
+                                onPlayPool = { navController.navigate(LumaRoutes.POOL_GAME) }
+                            )
+                        }
+
+                        composable(LumaRoutes.LUDO_GAME) {
+                            val activeRoom by viewModel.activeGameRoom.collectAsStateWithLifecycle()
+                            val realtimeStatus by viewModel.gameRealtimeStatus.collectAsStateWithLifecycle()
+                            val isRoomBusy by viewModel.isGameRoomBusy.collectAsStateWithLifecycle()
+                            val roomError by viewModel.gameRoomError.collectAsStateWithLifecycle()
+
+                            LudoGameScreen(
+                                playerName = profile?.displayName?.ifBlank { profile?.username } ?: "Player 1",
+                                activeRoom = activeRoom,
+                                realtimeStatus = realtimeStatus,
+                                isRoomBusy = isRoomBusy,
+                                roomError = roomError,
+                                onCreateOnlineRoom = { initialState ->
+                                    viewModel.createOnlineGameRoom(GameType.LUDO, initialState)
+                                },
+                                onJoinOnlineRoom = { code ->
+                                    viewModel.joinOnlineGameRoom(code, GameType.LUDO)
+                                },
+                                onPushOnlineState = { code, status, stateMap, turn, winner ->
+                                    viewModel.pushOnlineGameRoomState(code, status, stateMap, turn, winner)
+                                },
+                                onLeaveOnlineRoom = viewModel::leaveOnlineGameRoom,
+                                onDismissRoomError = viewModel::clearGameRoomError,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(LumaRoutes.POOL_GAME) {
+                            val activeRoom by viewModel.activeGameRoom.collectAsStateWithLifecycle()
+                            val realtimeStatus by viewModel.gameRealtimeStatus.collectAsStateWithLifecycle()
+                            val isRoomBusy by viewModel.isGameRoomBusy.collectAsStateWithLifecycle()
+                            val roomError by viewModel.gameRoomError.collectAsStateWithLifecycle()
+
+                            PoolGameScreen(
+                                playerName = profile?.displayName?.ifBlank { profile?.username } ?: "Player 1",
+                                activeRoom = activeRoom,
+                                realtimeStatus = realtimeStatus,
+                                isRoomBusy = isRoomBusy,
+                                roomError = roomError,
+                                onCreateOnlineRoom = { initialState ->
+                                    viewModel.createOnlineGameRoom(GameType.POOL, initialState)
+                                },
+                                onJoinOnlineRoom = { code ->
+                                    viewModel.joinOnlineGameRoom(code, GameType.POOL)
+                                },
+                                onPushOnlineState = { code, status, stateMap, turn, winner ->
+                                    viewModel.pushOnlineGameRoomState(code, status, stateMap, turn, winner)
+                                },
+                                onLeaveOnlineRoom = viewModel::leaveOnlineGameRoom,
+                                onDismissRoomError = viewModel::clearGameRoomError,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                     }

@@ -7,6 +7,8 @@ import com.example.data.model.Comment
 import com.example.data.model.ContentReport
 import com.example.data.model.CreditTransaction
 import com.example.data.model.FollowEdge
+import com.example.data.model.GameRoom
+import com.example.data.model.GameType
 import com.example.data.model.LiveComment
 import com.example.data.model.LiveFrame
 import com.example.data.model.LiveStream
@@ -162,7 +164,8 @@ object MomiSupabaseSchema {
         "page_follows",
         "groups",
         "group_members",
-        "showcase_accounts"
+        "showcase_accounts",
+        "game_rooms"
     )
 
     val STORAGE_BUCKETS: Set<String> = setOf(
@@ -2522,6 +2525,188 @@ class MomiSupabaseClient(
                 parseLiveComments(commentsArr)
             )
         }
+    }
+
+    internal fun parseGameRoomRecord(o: JSONObject): GameRoom? {
+        val code = o.optString("code").trim()
+        val id = o.optString("id").ifBlank { code }
+        if (id.isBlank() && code.isBlank()) return null
+
+        val rawState = o.opt("state")
+        val stateObj: JSONObject? = when (rawState) {
+            is JSONObject -> rawState
+            is String -> runCatching {
+                val trimmed = rawState.trim()
+                if (trimmed.startsWith("{")) JSONObject(trimmed) else null
+            }.getOrNull()
+            else -> null
+        }
+
+        return GameRoom(
+            id = id,
+            code = code.ifBlank { id },
+            game = GameType.fromDbKey(o.optString("game")),
+            player1Name = o.optString("player1_name").ifBlank { "Player 1" },
+            player2Name = o.optCleanString("player2_name").orEmpty(),
+            status = o.optString("status").ifBlank { "WAITING" }.uppercase(Locale.US),
+            stateMap = stateObj?.let { jsonObjectToMap(it) } ?: emptyMap(),
+            turn = o.optInt("turn", 1).coerceIn(1, 2),
+            winner = o.optCleanString("winner").orEmpty()
+        )
+    }
+
+    private fun jsonObjectToMap(obj: JSONObject): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.opt(k)
+            out[k] = when (v) {
+                null, JSONObject.NULL -> null
+                is JSONObject -> jsonObjectToMap(v)
+                is JSONArray -> jsonArrayToList(v)
+                else -> v
+            }
+        }
+        return out
+    }
+
+    private fun jsonArrayToList(arr: JSONArray): List<Any?> = buildList(arr.length()) {
+        for (i in 0 until arr.length()) {
+            val v = arr.opt(i)
+            add(
+                when (v) {
+                    null, JSONObject.NULL -> null
+                    is JSONObject -> jsonObjectToMap(v)
+                    is JSONArray -> jsonArrayToList(v)
+                    else -> v
+                }
+            )
+        }
+    }
+
+    suspend fun fetchGameRoomByCode(code: String): Result<GameRoom?> = withContext(Dispatchers.IO) {
+        val cleanCode = code.trim()
+        if (!isConfigured()) {
+            return@withContext Result.failure(IllegalStateException("Supabase is not configured yet."))
+        }
+        if (cleanCode.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Room code is required."))
+        }
+        runCatching {
+            val enc = URLEncoder.encode(cleanCode, "UTF-8")
+            val res = fetchJsonArrayWithStatus(
+                "$baseUrl/rest/v1/game_rooms?select=*&code=eq.$enc&limit=1",
+                strict = true
+            )
+            val obj = res.array.optJSONObject(0) ?: return@runCatching null
+            parseGameRoomRecord(obj)
+        }
+    }
+
+    suspend fun createGameRoom(
+        game: GameType,
+        code: String,
+        player1Name: String,
+        initialState: Map<String, Any?>
+    ): Result<GameRoom> = withContext(Dispatchers.IO) {
+        val cleanCode = code.trim()
+        val cleanP1 = player1Name.trim().ifBlank { "Player 1" }
+        val roomId = "room_${game.dbKey.lowercase(Locale.US)}_$cleanCode"
+        val row = linkedMapOf<String, Any?>(
+            "id" to roomId,
+            "code" to cleanCode,
+            "game" to game.dbKey,
+            "player1_name" to cleanP1,
+            "player2_name" to "",
+            "status" to "WAITING",
+            "state" to initialState,
+            "turn" to 1,
+            "winner" to ""
+        )
+        upsertRows(
+            table = "game_rooms",
+            rows = listOf(row),
+            onConflict = "code"
+        ).map {
+            GameRoom(
+                id = roomId,
+                code = cleanCode,
+                game = game,
+                player1Name = cleanP1,
+                player2Name = "",
+                status = "WAITING",
+                stateMap = initialState,
+                turn = 1,
+                winner = ""
+            )
+        }
+    }
+
+    suspend fun joinGameRoomByCode(
+        code: String,
+        expectedGame: GameType,
+        player2Name: String
+    ): Result<GameRoom> = withContext(Dispatchers.IO) {
+        val cleanCode = code.trim()
+        val existing = fetchGameRoomByCode(cleanCode).getOrElse { return@withContext Result.failure(it) }
+            ?: return@withContext Result.failure(IllegalStateException("Room $cleanCode was not found."))
+
+        if (existing.game != expectedGame) {
+            return@withContext Result.failure(
+                IllegalStateException("Room $cleanCode is for ${existing.game.displayName}, not ${expectedGame.displayName}.")
+            )
+        }
+        val cleanP2 = player2Name.trim().ifBlank { "Player 2" }
+        val isOpen = existing.player2Name.isBlank() || existing.player2Name.equals(cleanP2, ignoreCase = true)
+        if (!isOpen && existing.status != "WAITING") {
+            return@withContext Result.failure(
+                IllegalStateException("Room $cleanCode already has 2 players (${existing.player1Name} vs ${existing.player2Name}).")
+            )
+        }
+        val enc = URLEncoder.encode(cleanCode, "UTF-8")
+        val nextStatus = if (existing.status == "FINISHED") "FINISHED" else "PLAYING"
+        val patchResult = patchRows(
+            table = "game_rooms",
+            filterQuery = "code=eq.$enc",
+            fields = mapOf(
+                "player2_name" to (existing.player2Name.ifBlank { cleanP2 }),
+                "status" to nextStatus
+            )
+        )
+        if (patchResult.isFailure) {
+            return@withContext Result.failure(patchResult.exceptionOrNull() ?: IllegalStateException("Failed to join room"))
+        }
+        Result.success(
+            existing.copy(
+                player2Name = existing.player2Name.ifBlank { cleanP2 },
+                status = nextStatus
+            )
+        )
+    }
+
+    suspend fun updateGameRoomState(
+        code: String,
+        status: String,
+        stateMap: Map<String, Any?>,
+        turn: Int,
+        winner: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val cleanCode = code.trim()
+        if (cleanCode.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Room code is required."))
+        }
+        val enc = URLEncoder.encode(cleanCode, "UTF-8")
+        patchRows(
+            table = "game_rooms",
+            filterQuery = "code=eq.$enc",
+            fields = mapOf(
+                "status" to status,
+                "state" to stateMap,
+                "turn" to turn.coerceIn(1, 2),
+                "winner" to winner
+            )
+        )
     }
 
     private data class FetchJsonResult(val array: JSONArray, val succeeded: Boolean)

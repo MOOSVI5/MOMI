@@ -37,5 +37,7 @@
     <string name="video_normalization_tooltip_dismiss">Got it</string>
     <string name="video_preview_opt_tooltip_title">Video Optimization Details</string>
     <string name="video_preview_opt_cd">View video resolution, frame rate, and estimated size after transcoding</string>
+    <string name="nav_games">Games</string>
+    <string name="games_title">Momi Arcade</string>
 </resources>
 

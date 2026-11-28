@@ -514,6 +514,22 @@ CREATE TABLE IF NOT EXISTS public.showcase_accounts (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- 2.16 Momi Arcade 1v1 Online Game Rooms (Ludo & 8 Ball Pool)
+CREATE TABLE IF NOT EXISTS public.game_rooms (
+  id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  code text NOT NULL UNIQUE CHECK (code ~ '^[0-9]{6}$'),
+  game text NOT NULL CHECK (game IN ('LUDO', 'POOL')),
+  player1_name text NOT NULL DEFAULT 'Player 1',
+  player2_name text NOT NULL DEFAULT '',
+  status text NOT NULL DEFAULT 'WAITING' CHECK (status IN ('WAITING', 'PLAYING', 'FINISHED')),
+  state jsonb NOT NULL DEFAULT '{}'::jsonb,
+  turn integer NOT NULL DEFAULT 1 CHECK (turn IN (1, 2)),
+  winner text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_game_rooms_code ON public.game_rooms(code);
+
 -- Attach updated_at triggers
 DO $$
 DECLARE
@@ -523,7 +539,7 @@ BEGIN
     'profiles', 'posts', 'comments', 'stories', 'notifications',
     'threads', 'live_streams', 'merchants', 'market_products',
     'market_orders', 'content_reports', 'wallets', 'credit_transactions',
-    'app_config', 'pages', 'groups', 'showcase_accounts'
+    'app_config', 'pages', 'groups', 'showcase_accounts', 'game_rooms'
   ] LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS trg_touch_%I ON public.%I;', tbl, tbl);
     EXECUTE format(
@@ -560,6 +576,7 @@ ALTER TABLE public.page_follows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.group_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.showcase_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.game_rooms ENABLE ROW LEVEL SECURITY;
 
 -- Profiles
 DROP POLICY IF EXISTS profiles_select_auth ON public.profiles;
@@ -1103,6 +1120,16 @@ CREATE POLICY momi_storage_owner_delete ON storage.objects
     AND ((storage.foldername(name))[1] = auth.uid()::text OR public.is_momi_admin())
   );
 
+DROP POLICY IF EXISTS game_rooms_select_all ON public.game_rooms;
+CREATE POLICY game_rooms_select_all ON public.game_rooms
+  FOR SELECT TO anon, authenticated USING (true);
+DROP POLICY IF EXISTS game_rooms_insert_all ON public.game_rooms;
+CREATE POLICY game_rooms_insert_all ON public.game_rooms
+  FOR INSERT TO anon, authenticated WITH CHECK (true);
+DROP POLICY IF EXISTS game_rooms_update_all ON public.game_rooms;
+CREATE POLICY game_rooms_update_all ON public.game_rooms
+  FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
+
 -- ----------------------------------------------------------------------------
 -- 6. Enable Supabase Realtime CDC WebSocket Broadcasts for All Momi Tables
 -- ----------------------------------------------------------------------------
@@ -1133,7 +1160,8 @@ DECLARE
     'page_follows',
     'groups',
     'group_members',
-    'showcase_accounts'
+    'showcase_accounts',
+    'game_rooms'
   ];
 BEGIN
   FOREACH tbl IN ARRAY momi_tables LOOP
