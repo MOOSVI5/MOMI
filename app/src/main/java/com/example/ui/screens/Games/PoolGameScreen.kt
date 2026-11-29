@@ -106,6 +106,7 @@ fun PoolGameScreen(
     onAutoJoinConsumed: () -> Unit = {},
     onOpenWallet: () -> Unit = {},
     onInviteCreator: (UserProfile, String, Long) -> Unit = { _, _, _ -> },
+    isOwnerAccount: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var mode by remember { mutableStateOf(GamePlayMode.SAME_DEVICE) }
@@ -444,7 +445,8 @@ fun PoolGameScreen(
                         joinedAsCreator = null
                         onLeaveOnlineRoom()
                     },
-                    onDismissError = onDismissRoomError
+                    onDismissError = onDismissRoomError,
+                    isOwnerAccount = isOwnerAccount
                 )
             }
 

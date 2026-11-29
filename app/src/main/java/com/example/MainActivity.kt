@@ -423,6 +423,9 @@ private fun LumaApp(
     val openReportsCount by viewModel.openReportsCount.collectAsStateWithLifecycle()
     val wallet by viewModel.wallet.collectAsStateWithLifecycle()
     val creditTransactions by viewModel.creditTransactions.collectAsStateWithLifecycle()
+    val adminAllWallets by viewModel.adminAllWallets.collectAsStateWithLifecycle()
+    val adminAllCreditTx by viewModel.adminAllCreditTransactions.collectAsStateWithLifecycle()
+    val pkrPaymentConfig by viewModel.pkrPaymentConfig.collectAsStateWithLifecycle()
     val monetizationConfig by viewModel.monetizationConfig.collectAsStateWithLifecycle()
     val isProcessingWalletAction by viewModel.isProcessingWalletAction.collectAsStateWithLifecycle()
     val arcadeLeaderboard by viewModel.arcadeLeaderboard.collectAsStateWithLifecycle()
@@ -1254,6 +1257,19 @@ private fun LumaApp(
                                         grantVerified = grantVerified
                                     )
                                 },
+                                adminAllWallets = adminAllWallets,
+                                onAdjustUserCredits = { creator, mode, credits, markAsPurchased, perk, grantVerified ->
+                                    viewModel.adminAdjustUserCredits(
+                                        targetUid = creator.userId,
+                                        targetUsername = creator.username,
+                                        mode = mode,
+                                        amount = credits,
+                                        markAsPurchased = markAsPurchased,
+                                        note = "Owner Perks & Grants",
+                                        perk = perk,
+                                        grantVerified = grantVerified
+                                    )
+                                },
                                 onAdminSetPostRecommended = { post, recommended, label ->
                                     viewModel.adminSetPostRecommended(post, recommended, label)
                                 },
@@ -1309,6 +1325,40 @@ private fun LumaApp(
                                 onBoostPostWithCredits = { post, option ->
                                     viewModel.boostPostWithCredits(post, option)
                                 },
+                                isOwnerAccount = viewModel.isOwnerAccount,
+                                adminArcadeFeeTotal = adminArcadeFeeTotal,
+                                adminAllWallets = adminAllWallets,
+                                adminAllCreditTransactions = adminAllCreditTx,
+                                pkrPaymentConfig = pkrPaymentConfig,
+                                onSubmitPkrTopUp = { credits, amountPkr, channel, tid, senderAcc, onDone ->
+                                    viewModel.submitPkrTopUpRequest(
+                                        creditsAmount = credits,
+                                        amountPkr = amountPkr,
+                                        channel = channel,
+                                        tid = tid,
+                                        senderAccount = senderAcc,
+                                        onComplete = onDone
+                                    )
+                                },
+                                onAdminAdjustCredits = { uid, uname, mode, amt, purchased, note, perk, verified ->
+                                    viewModel.adminAdjustUserCredits(
+                                        targetUid = uid,
+                                        targetUsername = uname,
+                                        mode = mode,
+                                        amount = amt,
+                                        markAsPurchased = purchased,
+                                        note = note,
+                                        perk = perk,
+                                        grantVerified = verified
+                                    )
+                                },
+                                onAdminProcessPkrRequest = { tx, approve ->
+                                    viewModel.adminApprovePkrTopUp(tx, approve)
+                                },
+                                onSavePkrPaymentConfig = { cfg ->
+                                    viewModel.savePkrPaymentConfig(cfg)
+                                },
+                                onRefreshAdminData = viewModel::refreshAdminCreditControlData,
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -1457,6 +1507,7 @@ private fun LumaApp(
                                 followingUids = followingUids,
                                 wallet = wallet,
                                 isSendingGift = isProcessingWalletAction,
+                                isOwnerAccount = viewModel.isOwnerAccount,
                                 onBack = { navController.popBackStack() },
                                 onPostClick = { post ->
                                     navController.navigate(LumaRoutes.postDetailRoute(post.id))
@@ -1683,6 +1734,7 @@ private fun LumaApp(
                                 comments = liveComments,
                                 wallet = wallet,
                                 isSendingGift = isProcessingWalletAction,
+                                isOwnerAccount = viewModel.isOwnerAccount,
                                 onJoin = { onJoined -> viewModel.joinLiveStream(streamId, onJoined) },
                                 onLeave = { viewModel.leaveLiveStream(streamId) },
                                 onSendComment = { text -> viewModel.sendLiveComment(streamId, text) },
@@ -1761,6 +1813,7 @@ private fun LumaApp(
                                     viewModel.sendArcadeInviteToCreator(creator, GameType.LUDO, code, stake)
                                 },
                                 currentUserKey = viewModel.currentUserId,
+                                isOwnerAccount = viewModel.isOwnerAccount,
                                 leaderboard = ludoLeaderboard,
                                 onRefreshLeaderboard = viewModel::refreshLudoLeaderboard,
                                 onMatchCompleted = viewModel::recordLudoMatchCompleted
@@ -1801,7 +1854,8 @@ private fun LumaApp(
                                 onOpenWallet = { navController.navigate(LumaRoutes.WALLET) },
                                 onInviteCreator = { creator, code, stake ->
                                     viewModel.sendArcadeInviteToCreator(creator, GameType.POOL, code, stake)
-                                }
+                                },
+                                isOwnerAccount = viewModel.isOwnerAccount
                             )
                         }
                     }
@@ -1943,6 +1997,7 @@ private fun LumaApp(
             post = postToBoost,
             wallet = wallet,
             isProcessing = isProcessingWalletAction,
+            isOwnerAccount = viewModel.isOwnerAccount,
             onSelectBoost = { option ->
                 viewModel.boostPostWithCredits(postToBoost, option) { ok ->
                     if (ok) pendingBoostPost = null

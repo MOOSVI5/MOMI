@@ -63,12 +63,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.BuildConfig
 import com.example.data.model.AccountPerkItem
+import com.example.data.model.AdminCreditActionMode
 import com.example.data.model.AdMonetizationConfig
 import com.example.data.model.MomiCreditCatalog
 import com.example.data.model.Post
 import com.example.data.model.UserProfile
+import com.example.data.model.UserWallet
 import com.example.ui.components.LumaAvatar
 import com.example.ui.components.MomiStartIoSession
 
@@ -556,13 +560,17 @@ fun OwnerPerksAndGrantsSheet(
     isProcessing: Boolean,
     onGrantCreator: (targetUser: UserProfile, creditsAmount: Long, perk: AccountPerkItem?, grantVerified: Boolean) -> Unit,
     onRecommendPost: (post: Post, recommended: Boolean, label: String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    allWallets: List<UserWallet> = emptyList(),
+    onAdjustCredits: ((targetUser: UserProfile, mode: AdminCreditActionMode, amount: Long, markAsPurchased: Boolean, perk: AccountPerkItem?, grantVerified: Boolean) -> Unit)? = null
 ) {
     var activeTab by remember { mutableIntStateOf(0) }
     var consentedOnly by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCreatorUid by remember { mutableStateOf<String?>(null) }
-    var grantCredits by remember { mutableLongStateOf(200L) }
+    var actionMode by remember { mutableStateOf(AdminCreditActionMode.ADD) }
+    var grantCreditsText by remember { mutableStateOf("200") }
+    var markAsPurchased by remember { mutableStateOf(true) }
     var selectedPerkKey by remember { mutableStateOf<String?>(null) }
     var grantVerified by remember { mutableStateOf(false) }
 
@@ -764,84 +772,142 @@ fun OwnerPerksAndGrantsSheet(
                                 }
 
                                 if (isSelected) {
-                                    if (!creator.partnerConsent) {
+                                    val creatorWallet = allWallets.firstOrNull { it.userId == creator.userId }
+                                    val parsedAmt = grantCreditsText.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                    if (creatorWallet != null) {
                                         Text(
-                                            text = "@${creator.username} has not opted in to Partner Boost & Perks Consent yet. They can enable it in Wallet -> Perks.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error
+                                            text = "Live Wallet: ${creatorWallet.balance} cr (Purchased ${creatorWallet.totalPurchased} cr · Earned ${creatorWallet.totalEarned} cr)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
                                         )
-                                    } else {
-                                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                                        Text("Bonus Credits", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                    if (onAdjustCredits != null) {
+                                        Text("Action Mode", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            listOf(0L, 50L, 200L, 500L, 1000L).forEach { amt ->
+                                            AdminCreditActionMode.entries.forEach { m ->
                                                 FilterChip(
-                                                    selected = grantCredits == amt,
-                                                    onClick = { grantCredits = amt },
-                                                    label = { Text(if (amt == 0L) "0 cr" else "+$amt cr") }
+                                                    selected = actionMode == m,
+                                                    onClick = { actionMode = m },
+                                                    label = { Text(m.label) }
                                                 )
                                             }
                                         }
-
-                                        Text("Unlock In-App Perk", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
+                                    }
+                                    Text("Credits Amount", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        listOf(0L, 50L, 200L, 500L, 1000L, 5000L).forEach { amt ->
                                             FilterChip(
-                                                selected = selectedPerkKey == null,
-                                                onClick = { selectedPerkKey = null },
-                                                label = { Text("None") }
+                                                selected = parsedAmt == amt,
+                                                onClick = { grantCreditsText = amt.toString() },
+                                                label = { Text(if (amt == 0L) "0 cr" else "$amt cr") }
                                             )
-                                            MomiCreditCatalog.perks.forEach { perk ->
-                                                FilterChip(
-                                                    selected = selectedPerkKey == perk.key,
-                                                    onClick = { selectedPerkKey = perk.key },
-                                                    label = { Text(perk.title) }
-                                                )
-                                            }
                                         }
+                                    }
+                                    OutlinedTextField(
+                                        value = grantCreditsText,
+                                        onValueChange = { raw ->
+                                            grantCreditsText = raw.filter { it.isDigit() }.take(9)
+                                        },
+                                        label = { Text("Custom credit amount") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
 
+                                    if (onAdjustCredits != null && actionMode != AdminCreditActionMode.DEDUCT) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clickable { grantVerified = !grantVerified }
+                                                .clickable { markAsPurchased = !markAsPurchased }
                                         ) {
                                             Checkbox(
-                                                checked = grantVerified,
-                                                onCheckedChange = { grantVerified = it }
+                                                checked = markAsPurchased,
+                                                onCheckedChange = { markAsPurchased = it }
                                             )
                                             Text(
-                                                text = "Grant Verified Creator Checkmark",
+                                                text = "Mark as Purchased Credits (Stake-Eligible)",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                         }
+                                    }
 
-                                        Button(
-                                            enabled = !isProcessing && (grantCredits > 0L || selectedPerkKey != null || grantVerified),
-                                            onClick = {
-                                                val chosenPerk = selectedPerkKey?.let { MomiCreditCatalog.perkByKey(it) }
-                                                onGrantCreator(creator, grantCredits, chosenPerk, grantVerified)
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 48.dp)
-                                                .testTag("grant_user_button_${creator.userId}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.CardGiftcard,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
+                                    Text("Unlock In-App Perk", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = selectedPerkKey == null,
+                                            onClick = { selectedPerkKey = null },
+                                            label = { Text("None") }
+                                        )
+                                        MomiCreditCatalog.perks.forEach { perk ->
+                                            FilterChip(
+                                                selected = selectedPerkKey == perk.key,
+                                                onClick = { selectedPerkKey = perk.key },
+                                                label = { Text(perk.title) }
                                             )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Send Grant to @${creator.username}", fontWeight = FontWeight.Bold)
                                         }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { grantVerified = !grantVerified }
+                                    ) {
+                                        Checkbox(
+                                            checked = grantVerified,
+                                            onCheckedChange = { grantVerified = it }
+                                        )
+                                        Text(
+                                            text = "Grant Verified Creator Checkmark",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+
+                                    Button(
+                                        enabled = !isProcessing && (parsedAmt > 0L || actionMode == AdminCreditActionMode.SET || selectedPerkKey != null || grantVerified),
+                                        onClick = {
+                                            val chosenPerk = selectedPerkKey?.let { MomiCreditCatalog.perkByKey(it) }
+                                            if (onAdjustCredits != null) {
+                                                onAdjustCredits(creator, actionMode, parsedAmt, markAsPurchased, chosenPerk, grantVerified)
+                                            } else {
+                                                onGrantCreator(creator, parsedAmt, chosenPerk, grantVerified)
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("grant_user_button_${creator.userId}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CardGiftcard,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (onAdjustCredits != null) {
+                                                "Apply ${actionMode.label} to @${creator.username}"
+                                            } else {
+                                                "Update @${creator.username} Credits"
+                                            },
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
                             }

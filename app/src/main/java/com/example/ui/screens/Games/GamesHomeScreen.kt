@@ -182,16 +182,20 @@ fun GamesHomeScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         val bal = wallet?.balance ?: 0L
-                        val canStake = (wallet?.totalPurchased ?: 0L) > 0L
+                        val canStake = isAdminAccount || (wallet?.totalPurchased ?: 0L) > 0L
                         Column {
                             Text(
-                                text = "$bal cr",
+                                text = if (isAdminAccount) "∞ Unlimited" else "$bal cr",
                                 color = GamesColors.GoldLight,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = if (canStake) "Stake Ready" else "Buy Credits",
+                                text = when {
+                                    isAdminAccount -> "Owner Control ($bal cr)"
+                                    canStake -> "Stake Ready"
+                                    else -> "Buy in PKR"
+                                },
                                 color = if (canStake) GamesColors.Success else GamesColors.TextMuted,
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.SemiBold

@@ -48,7 +48,8 @@ fun PostBoostBottomSheet(
     isProcessing: Boolean,
     onSelectBoost: (PostBoostOption) -> Unit,
     onOpenWallet: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isOwnerAccount: Boolean = false
 ) {
     val balance = wallet?.balance ?: 0L
 
@@ -97,7 +98,7 @@ fun PostBoostBottomSheet(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "$balance cr",
+                            text = if (isOwnerAccount) "∞ Unlimited" else "$balance cr",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -115,7 +116,7 @@ fun PostBoostBottomSheet(
             )
 
             MomiCreditCatalog.boostOptions.forEach { option ->
-                val canAfford = balance >= option.creditsCost
+                val canAfford = isOwnerAccount || balance >= option.creditsCost
                 val isCurrentTier = post.isBoosted && post.boostTier == option.tier
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -197,7 +198,7 @@ fun PostBoostBottomSheet(
                 }
             }
 
-            if (balance < (MomiCreditCatalog.boostOptions.minOfOrNull { it.creditsCost } ?: 100L)) {
+            if (!isOwnerAccount && balance < (MomiCreditCatalog.boostOptions.minOfOrNull { it.creditsCost } ?: 100L)) {
                 OutlinedButton(
                     onClick = {
                         onDismiss()

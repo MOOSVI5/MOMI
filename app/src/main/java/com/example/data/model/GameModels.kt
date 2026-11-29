@@ -63,10 +63,14 @@ object ArcadeEconomy {
         )
     }
 
-    fun validateBoughtCreditsForStake(wallet: UserWallet?, stakeCredits: Long): String? {
-        if (stakeCredits <= 0L) return null
+    fun validateBoughtCreditsForStake(
+        wallet: UserWallet?,
+        stakeCredits: Long,
+        isOwnerAccount: Boolean = false
+    ): String? {
+        if (stakeCredits <= 0L || isOwnerAccount) return null
         if (wallet == null || wallet.totalPurchased <= 0L) {
-            return "Credits must be bought in Wallet before entering staked matches."
+            return "Credits must be bought in Wallet (PKR) before entering staked matches."
         }
         if (wallet.balance < stakeCredits) {
             return "Need $stakeCredits bought credits (Balance: ${wallet.balance} cr). Top up in Wallet."

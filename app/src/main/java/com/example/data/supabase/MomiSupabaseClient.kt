@@ -1,6 +1,7 @@
 package com.example.data.supabase
 
 import com.example.BuildConfig
+import com.example.data.model.AdminCreditActionMode
 import com.example.data.model.AdMonetizationConfig
 import com.example.data.model.ArcadeEconomy
 import com.example.data.model.ArcadeLeaderboardEntry
@@ -22,6 +23,7 @@ import com.example.data.model.MessageThread
 import com.example.data.model.MomiGroup
 import com.example.data.model.MomiPage
 import com.example.data.model.NotificationItem
+import com.example.data.model.PkrPaymentConfig
 import com.example.data.model.Post
 import com.example.data.model.ShowcaseAccount
 import com.example.data.model.Story
@@ -604,26 +606,46 @@ object MomiSupabaseSchema {
         "created_at" to formatTimestampIso(wallet.createdAt)
     )
 
-    fun toCreditTransactionRow(tx: CreditTransaction): Map<String, Any?> = linkedMapOf(
-        "tx_id" to tx.txId.ifBlank { tx.id },
-        "type" to tx.type,
-        "sender_uid" to tx.senderUid,
-        "sender_username" to tx.senderUsername.ifBlank { "momi.user" }.take(50),
-        "recipient_uid" to tx.recipientUid,
-        "recipient_username" to tx.recipientUsername.ifBlank { "momi.creator" }.take(50),
-        "credits_amount" to tx.creditsAmount.coerceIn(0L, 5000L),
-        "price_usd" to tx.priceUsd.coerceAtLeast(0.0),
-        "payment_method" to tx.paymentMethod,
-        "payment_ref" to tx.paymentRef,
-        "gift_key" to tx.giftKey,
-        "gift_name" to tx.giftName,
-        "stream_id" to tx.streamId,
-        "perk_key" to tx.perkKey,
-        "post_id" to tx.postId,
-        "recipient_claimed" to tx.recipientClaimed,
-        "status" to tx.status.ifBlank { "COMPLETED" },
-        "created_at" to formatTimestampIso(tx.createdAt)
-    )
+    fun toCreditTransactionRow(
+        tx: CreditTransaction,
+        legacyCompat: Boolean = false
+    ): Map<String, Any?> {
+        val method = if (legacyCompat && tx.paymentMethod == CreditTransaction.METHOD_PKR_TRANSFER) {
+            CreditTransaction.METHOD_OWNER_ADMIN
+        } else {
+            tx.paymentMethod.ifBlank { CreditTransaction.METHOD_OWNER_ADMIN }
+        }
+        val status = if (legacyCompat && tx.status.equals(CreditTransaction.STATUS_REJECTED, ignoreCase = true)) {
+            CreditTransaction.STATUS_COMPLETED
+        } else {
+            tx.status.ifBlank { CreditTransaction.STATUS_COMPLETED }
+        }
+        val credits = if (legacyCompat) {
+            tx.creditsAmount.coerceIn(0L, 5000L)
+        } else {
+            tx.creditsAmount.coerceAtLeast(0L)
+        }
+        return linkedMapOf(
+            "tx_id" to tx.txId.ifBlank { tx.id },
+            "type" to tx.type,
+            "sender_uid" to tx.senderUid,
+            "sender_username" to tx.senderUsername.ifBlank { "momi.user" }.take(50),
+            "recipient_uid" to tx.recipientUid,
+            "recipient_username" to tx.recipientUsername.ifBlank { "momi.creator" }.take(50),
+            "credits_amount" to credits,
+            "price_usd" to tx.priceUsd.coerceAtLeast(0.0),
+            "payment_method" to method,
+            "payment_ref" to tx.paymentRef,
+            "gift_key" to tx.giftKey,
+            "gift_name" to tx.giftName,
+            "stream_id" to tx.streamId,
+            "perk_key" to tx.perkKey,
+            "post_id" to tx.postId,
+            "recipient_claimed" to tx.recipientClaimed,
+            "status" to status,
+            "created_at" to formatTimestampIso(tx.createdAt)
+        )
+    }
 
     fun toAppConfigRow(config: AdMonetizationConfig): Map<String, Any?> = linkedMapOf(
         "id" to "monetization",
@@ -2689,6 +2711,133 @@ class MomiSupabaseClient(
         arr.length() > 0
     }
 
+    suspend fun upsertCreditTransactionCompat(
+        tx: CreditTransaction,
+        ignoreDuplicates: Boolean = false
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val primary = upsertRows(
+            table = "credit_transactions",
+            rows = listOf(MomiSupabaseSchema.toCreditTransactionRow(tx, legacyCompat = false)),
+            onConflict = "tx_id",
+            ignoreDuplicates = ignoreDuplicates
+        )
+        if (primary.isSuccess) return@withContext Result.success(Unit)
+        upsertRows(
+            table = "credit_transactions",
+            rows = listOf(MomiSupabaseSchema.toCreditTransactionRow(tx, legacyCompat = true)),
+            onConflict = "tx_id",
+            ignoreDuplicates = ignoreDuplicates
+        ).map { Unit }
+    }
+
+    suspend fun isOwnerPlayerUid(playerUid: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = playerUid.trim()
+        if (clean.isBlank()) return@withContext false
+        val sess = activeSession
+        if (sess != null && sess.userId == clean && sess.email?.trim().equals(ArcadeEconomy.ADMIN_EMAIL, ignoreCase = true)) {
+            return@withContext true
+        }
+        fetchProfileByUserId(clean)?.email?.trim().equals(ArcadeEconomy.ADMIN_EMAIL, ignoreCase = true)
+    }
+
+    suspend fun ensureOwnerUnlimitedReserve(
+        ownerUid: String,
+        minNeeded: Long = 10_000L
+    ): UserWallet? = withContext(Dispatchers.IO) {
+        val clean = ownerUid.trim()
+        if (!isConfigured() || clean.isBlank()) return@withContext null
+        val existing = fetchUserWallet(clean)
+        val floor = maxOf(minNeeded + 10_000L, 100_000L)
+        if (existing != null && existing.balance >= minNeeded && existing.totalPurchased >= minNeeded.coerceAtLeast(1L)) {
+            return@withContext existing
+        }
+        val base = existing ?: UserWallet(id = clean, userId = clean)
+        val updated = base.copy(
+            balance = maxOf(base.balance, floor),
+            totalPurchased = maxOf(base.totalPurchased, floor),
+            accountTier = "VIP",
+            updatedAt = Timestamp.now()
+        )
+        ensureProfileExists(clean, "syali6511")
+        upsertRows("wallets", listOf(MomiSupabaseSchema.toWalletRow(updated)), onConflict = "user_id")
+        updated
+    }
+
+    suspend fun fetchAllWalletsForAdmin(limit: Int = 200): Result<List<UserWallet>> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) return@withContext Result.success(emptyList())
+        runCatching {
+            val res = fetchJsonArrayWithStatus(
+                "$baseUrl/rest/v1/wallets?select=*&order=updated_at.desc&limit=${limit.coerceIn(1, 500)}",
+                strict = true
+            )
+            buildList {
+                for (i in 0 until res.array.length()) {
+                    val o = res.array.optJSONObject(i) ?: continue
+                    parseWalletObject(o)?.let(::add)
+                }
+            }
+        }
+    }
+
+    suspend fun fetchAllCreditTransactionsForAdmin(limit: Int = 150): Result<List<CreditTransaction>> =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured()) return@withContext Result.success(emptyList())
+            runCatching {
+                val res = fetchJsonArrayWithStatus(
+                    "$baseUrl/rest/v1/credit_transactions?select=*&order=created_at.desc&limit=${limit.coerceIn(1, 300)}",
+                    strict = true
+                )
+                parseCreditTransactions(res.array)
+            }
+        }
+
+    suspend fun fetchPkrPaymentConfig(): PkrPaymentConfig? = withContext(Dispatchers.IO) {
+        if (!isConfigured()) return@withContext null
+        runCatching {
+            val res = fetchJsonArrayWithStatus(
+                "$baseUrl/rest/v1/app_config?select=*&id=eq.pkr_payment&limit=1",
+                strict = false
+            )
+            val o = res.array.optJSONObject(0) ?: return@runCatching null
+            val title = o.optCleanString("pkr_receiver_title")
+                ?: o.optCleanString("partner_promo_title")
+                ?: return@runCatching null
+            val method = o.optCleanString("pkr_receiver_method")
+                ?: o.optCleanString("partner_promo_cta")
+                ?: "JazzCash / EasyPaisa / Bank IBAN"
+            val number = o.optCleanString("pkr_receiver_account")
+                ?: o.optCleanString("partner_promo_subtitle")
+                ?: "0300-0000000"
+            val rate = o.optLong("pkr_per_credit", -1L).takeIf { it >= 0L }
+                ?: o.optCleanString("latest_version_name")?.toLongOrNull()?.coerceAtLeast(0L)
+                ?: 0L
+            PkrPaymentConfig(
+                accountTitle = title,
+                methodLabel = method,
+                accountNumber = number,
+                pkrPerCredit = rate
+            )
+        }.getOrNull()
+    }
+
+    suspend fun savePkrPaymentConfig(
+        config: PkrPaymentConfig,
+        updatedByEmail: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) return@withContext Result.success(Unit)
+        val row = linkedMapOf<String, Any?>(
+            "id" to "pkr_payment",
+            "admob_enabled" to true,
+            "start_io_enabled" to true,
+            "partner_promo_title" to config.accountTitle.trim().ifBlank { "Syed Ali" }.take(80),
+            "partner_promo_cta" to config.methodLabel.trim().ifBlank { "JazzCash / EasyPaisa" }.take(80),
+            "partner_promo_subtitle" to config.accountNumber.trim().ifBlank { "0300-0000000" }.take(120),
+            "latest_version_name" to config.pkrPerCredit.coerceAtLeast(0L).toString(),
+            "updated_by_email" to updatedByEmail.take(120)
+        )
+        upsertRows("app_config", listOf(row), onConflict = "id").map { Unit }
+    }
+
     private suspend fun escrowStakeForRoom(
         roomCode: String,
         stakeCredits: Long,
@@ -2699,6 +2848,10 @@ class MomiSupabaseClient(
         if (stakeCredits <= 0L) return@withContext Result.success(null)
         if (playerUid.isBlank()) {
             return@withContext Result.failure(IllegalStateException("Sign in to play staked online matches."))
+        }
+        val isOwner = isOwnerPlayerUid(playerUid)
+        if (isOwner) {
+            ensureOwnerUnlimitedReserve(playerUid, stakeCredits)
         }
         val rpcRes = callRpcJson(
             "arcade_escrow_stake",
@@ -2727,12 +2880,16 @@ class MomiSupabaseClient(
         if (creditTxExists(txId)) {
             return@withContext Result.success(wallet?.balance)
         }
-        val validationError = ArcadeEconomy.validateBoughtCreditsForStake(wallet, stakeCredits)
+        val validationError = ArcadeEconomy.validateBoughtCreditsForStake(wallet, stakeCredits, isOwnerAccount = isOwner)
         if (validationError != null) {
             return@withContext Result.failure(IllegalStateException(validationError))
         }
-        val safeWallet = wallet!!
-        val nextBalance = (safeWallet.balance - stakeCredits).coerceAtLeast(0L)
+        val safeWallet = wallet ?: UserWallet(id = playerUid, userId = playerUid, balance = stakeCredits, totalPurchased = stakeCredits)
+        val nextBalance = if (isOwner && safeWallet.balance < stakeCredits) {
+            100_000L
+        } else {
+            (safeWallet.balance - stakeCredits).coerceAtLeast(0L)
+        }
         val updatedWallet = safeWallet.copy(
             balance = nextBalance,
             totalSpent = safeWallet.totalSpent + stakeCredits,
@@ -2755,12 +2912,7 @@ class MomiSupabaseClient(
         )
         upsertRows("wallets", listOf(MomiSupabaseSchema.toWalletRow(updatedWallet)), onConflict = "user_id")
             .mapCatching {
-                upsertRows(
-                    "credit_transactions",
-                    listOf(MomiSupabaseSchema.toCreditTransactionRow(stakeTx)),
-                    onConflict = "tx_id",
-                    ignoreDuplicates = true
-                ).getOrThrow()
+                upsertCreditTransactionCompat(stakeTx, ignoreDuplicates = true).getOrThrow()
                 nextBalance
             }
     }
@@ -2801,10 +2953,15 @@ class MomiSupabaseClient(
             if (player1Uid.isBlank()) {
                 return@withContext Result.failure(IllegalStateException("Sign in to host staked online rooms."))
             }
-            val serverWallet = fetchUserWallet(player1Uid)
-            val err = ArcadeEconomy.validateBoughtCreditsForStake(serverWallet, cleanStake)
-            if (err != null) {
-                return@withContext Result.failure(IllegalStateException(err))
+            val isOwner = isOwnerPlayerUid(player1Uid)
+            if (isOwner) {
+                ensureOwnerUnlimitedReserve(player1Uid, cleanStake)
+            } else {
+                val serverWallet = fetchUserWallet(player1Uid)
+                val err = ArcadeEconomy.validateBoughtCreditsForStake(serverWallet, cleanStake)
+                if (err != null) {
+                    return@withContext Result.failure(IllegalStateException(err))
+                }
             }
         }
 
@@ -2905,10 +3062,15 @@ class MomiSupabaseClient(
             if (player2Uid.isBlank()) {
                 return@withContext Result.failure(IllegalStateException("Sign in to join a ${existing.stakeCredits} cr staked room."))
             }
-            val wallet = fetchUserWallet(player2Uid)
-            val err = ArcadeEconomy.validateBoughtCreditsForStake(wallet, existing.stakeCredits)
-            if (err != null) {
-                return@withContext Result.failure(IllegalStateException(err))
+            val isOwner = isOwnerPlayerUid(player2Uid)
+            if (isOwner) {
+                ensureOwnerUnlimitedReserve(player2Uid, existing.stakeCredits)
+            } else {
+                val wallet = fetchUserWallet(player2Uid)
+                val err = ArcadeEconomy.validateBoughtCreditsForStake(wallet, existing.stakeCredits)
+                if (err != null) {
+                    return@withContext Result.failure(IllegalStateException(err))
+                }
             }
             val escrowRes = escrowStakeForRoom(
                 roomCode = cleanCode,
@@ -2999,7 +3161,7 @@ class MomiSupabaseClient(
                 createdAt = Timestamp.now()
             )
             upsertRows("wallets", listOf(MomiSupabaseSchema.toWalletRow(updatedW)), onConflict = "user_id")
-            upsertRows("credit_transactions", listOf(MomiSupabaseSchema.toCreditTransactionRow(tx)), onConflict = "tx_id", ignoreDuplicates = true)
+            upsertCreditTransactionCompat(tx, ignoreDuplicates = true)
         }
         val enc = URLEncoder.encode(cleanCode, "UTF-8")
         patchRows("game_rooms", "code=eq.$enc", mapOf("status" to "FINISHED", "settled" to true))
@@ -3070,7 +3232,7 @@ class MomiSupabaseClient(
                     createdAt = Timestamp.now()
                 )
                 upsertRows("wallets", listOf(MomiSupabaseSchema.toWalletRow(updatedWinnerW)), onConflict = "user_id")
-                upsertRows("credit_transactions", listOf(MomiSupabaseSchema.toCreditTransactionRow(winTx)), onConflict = "tx_id", ignoreDuplicates = true)
+                upsertCreditTransactionCompat(winTx, ignoreDuplicates = true)
             }
 
             val adminProfile = fetchProfileByEmail(ArcadeEconomy.ADMIN_EMAIL)
@@ -3099,7 +3261,7 @@ class MomiSupabaseClient(
                     createdAt = Timestamp.now()
                 )
                 upsertRows("wallets", listOf(MomiSupabaseSchema.toWalletRow(updatedAdminW)), onConflict = "user_id")
-                upsertRows("credit_transactions", listOf(MomiSupabaseSchema.toCreditTransactionRow(feeTx)), onConflict = "tx_id", ignoreDuplicates = true)
+                upsertCreditTransactionCompat(feeTx, ignoreDuplicates = true)
             }
         }
 
@@ -3881,6 +4043,10 @@ class MomiSupabaseClient(
 
     private fun parseWallet(arr: JSONArray): UserWallet? {
         val o = arr.optJSONObject(0) ?: return null
+        return parseWalletObject(o)
+    }
+
+    private fun parseWalletObject(o: JSONObject): UserWallet? {
         val uid = o.optString("user_id")
         if (uid.isBlank()) return null
         return UserWallet(
@@ -3903,6 +4069,22 @@ class MomiSupabaseClient(
             val o = arr.optJSONObject(i) ?: continue
             val txId = o.optString("tx_id")
             if (txId.isBlank()) continue
+            val paymentRef = o.optCleanString("payment_ref")
+            val rawMethod = o.optString("payment_method", CreditTransaction.METHOD_PKR_TRANSFER)
+            val pkrMeta = CreditTransaction.parsePkrPaymentRef(paymentRef)
+            val resolvedMethod = if (pkrMeta != null) CreditTransaction.METHOD_PKR_TRANSFER else rawMethod
+            val resolvedStatus = when {
+                pkrMeta?.rejected == true -> CreditTransaction.STATUS_REJECTED
+                else -> o.optString("status", CreditTransaction.STATUS_COMPLETED)
+            }
+            val parsedPkr = o.optLong("price_pkr", 0L).takeIf { it > 0L } ?: pkrMeta?.amountPkr ?: 0L
+            val rawCredits = o.optLong("credits_amount", 0L)
+            val adminMeta = CreditTransaction.parseAdminAdjustmentRef(paymentRef)
+            val resolvedCredits = if (adminMeta != null && adminMeta.amount > 5000L && rawCredits == 5000L) {
+                adminMeta.amount
+            } else {
+                rawCredits
+            }
             add(
                 CreditTransaction(
                     id = txId,
@@ -3912,17 +4094,18 @@ class MomiSupabaseClient(
                     senderUsername = o.optString("sender_username"),
                     recipientUid = o.optString("recipient_uid"),
                     recipientUsername = o.optString("recipient_username"),
-                    creditsAmount = o.optLong("credits_amount", 0L),
+                    creditsAmount = resolvedCredits,
                     priceUsd = o.optDouble("price_usd", 0.0),
-                    paymentMethod = o.optString("payment_method", CreditTransaction.METHOD_GOOGLE_PLAY),
-                    paymentRef = o.optCleanString("payment_ref"),
+                    pricePkr = parsedPkr,
+                    paymentMethod = resolvedMethod,
+                    paymentRef = paymentRef,
                     giftKey = o.optCleanString("gift_key"),
                     giftName = o.optCleanString("gift_name"),
                     streamId = o.optCleanString("stream_id"),
                     perkKey = o.optCleanString("perk_key"),
                     postId = o.optCleanString("post_id"),
                     recipientClaimed = o.optBoolean("recipient_claimed", true),
-                    status = o.optString("status", "COMPLETED"),
+                    status = resolvedStatus,
                     createdAt = parseIsoTimestamp(o.optString("created_at"))
                 )
             )

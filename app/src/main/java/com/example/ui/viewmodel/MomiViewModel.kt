@@ -10,6 +10,7 @@ import com.example.ai.GoogleAiHealthState
 import com.example.ai.GoogleAiStatus
 import com.example.ai.MomiAiAssistantRepository
 import com.example.data.model.AccountPerkItem
+import com.example.data.model.AdminCreditActionMode
 import com.example.data.model.AdMonetizationConfig
 import com.example.data.model.ArcadeEconomy
 import com.example.data.model.ArcadeInviteCodec
@@ -36,6 +37,7 @@ import com.example.data.model.MomiGroup
 import com.example.data.model.MomiPage
 import com.example.data.model.MomiRoles
 import com.example.data.model.NotificationItem
+import com.example.data.model.PkrPaymentConfig
 import com.example.data.model.Post
 import com.example.data.model.PostBoostOption
 import com.example.data.model.ShowcaseAccount
@@ -263,6 +265,15 @@ class MomiViewModel(
     private val _adminArcadeFeeTotal = MutableStateFlow(0L)
     val adminArcadeFeeTotal: StateFlow<Long> = _adminArcadeFeeTotal.asStateFlow()
 
+    private val _adminAllWallets = MutableStateFlow<List<UserWallet>>(emptyList())
+    val adminAllWallets: StateFlow<List<UserWallet>> = _adminAllWallets.asStateFlow()
+
+    private val _adminAllCreditTransactions = MutableStateFlow<List<CreditTransaction>>(emptyList())
+    val adminAllCreditTransactions: StateFlow<List<CreditTransaction>> = _adminAllCreditTransactions.asStateFlow()
+
+    private val _pkrPaymentConfig = MutableStateFlow(PkrPaymentConfig())
+    val pkrPaymentConfig: StateFlow<PkrPaymentConfig> = _pkrPaymentConfig.asStateFlow()
+
     private val _pendingRoomCodeToAutoJoin = MutableStateFlow<Pair<GameType, String>?>(null)
     val pendingRoomCodeToAutoJoin: StateFlow<Pair<GameType, String>?> = _pendingRoomCodeToAutoJoin.asStateFlow()
 
@@ -305,6 +316,14 @@ class MomiViewModel(
                     refreshFromSupabase(forceEnsureProfile = true)
                     refreshArcadeLeaderboard()
                     refreshLudoLeaderboard()
+                    refreshPkrPaymentConfig()
+                    if (isOwnerAccount) {
+                        supabaseClient.ensureOwnerUnlimitedReserve(currentUserId, 100_000L)?.let { ownerW ->
+                            supaWallet.value = ownerW
+                            cachedWallet.value = ownerW
+                        }
+                        refreshAdminCreditControlData()
+                    }
                 }
 
                 launch {
@@ -628,7 +647,11 @@ class MomiViewModel(
         }
         val cleanStake = stakeCredits.coerceAtLeast(0L)
         if (cleanStake > 0L) {
-            val localErr = ArcadeEconomy.validateBoughtCreditsForStake(supaWallet.value, cleanStake)
+            val localErr = ArcadeEconomy.validateBoughtCreditsForStake(
+                wallet = supaWallet.value,
+                stakeCredits = cleanStake,
+                isOwnerAccount = isOwnerAccount
+            )
             if (localErr != null) {
                 _gameRoomError.value = localErr
                 return
@@ -2011,6 +2034,9 @@ class MomiViewModel(
         _aiStatus.value = aiAssistantRepository.currentConfigStatus(savedGeminiKey)
         if (isOwnerAccount) {
             _adminViewEnabled.value = AppearancePrefs.loadAdminViewMode(appCtx)
+        }
+        AppearancePrefs.loadPkrPaymentConfig(appCtx)?.let { savedPkr ->
+            _pkrPaymentConfig.value = savedPkr
         }
         avatarExplicitlyRemoved = AppearancePrefs.isAvatarExplicitlyRemoved(appCtx, currentUserId)
         restoreLocalCaches(appCtx)
@@ -3547,7 +3573,17 @@ class MomiViewModel(
         val currentProfile = fallbackProfile()
         viewModelScope.launch {
             _isProcessingWalletAction.value = true
-            val currentW = supaWallet.value ?: UserWallet(id = currentUserId, userId = currentUserId)
+            val baseW = supaWallet.value ?: UserWallet(id = currentUserId, userId = currentUserId)
+            val currentW = if (baseW.balance < gift.creditsCost && isOwnerAccount) {
+                val floor = maxOf(gift.creditsCost + 100_000L, 100_000L)
+                baseW.copy(
+                    balance = floor,
+                    totalPurchased = maxOf(baseW.totalPurchased, floor),
+                    accountTier = MomiCreditCatalog.TIER_VIP
+                )
+            } else {
+                baseW
+            }
             if (currentW.balance < gift.creditsCost) {
                 _isProcessingWalletAction.value = false
                 _errorMessage.value = "Not enough credits (need ${gift.creditsCost} cr). Top up in Wallet."
@@ -3556,7 +3592,7 @@ class MomiViewModel(
             }
             val txId = "gift_${UUID.randomUUID()}"
             val updatedSenderW = currentW.copy(
-                balance = currentW.balance - gift.creditsCost,
+                balance = (currentW.balance - gift.creditsCost).coerceAtLeast(0L),
                 totalSpent = currentW.totalSpent + gift.creditsCost,
                 lastTxId = txId,
                 updatedAt = Timestamp.now()
@@ -3620,7 +3656,17 @@ class MomiViewModel(
         val currentProfile = fallbackProfile()
         viewModelScope.launch {
             _isProcessingWalletAction.value = true
-            val currentW = supaWallet.value ?: UserWallet(id = currentUserId, userId = currentUserId)
+            val baseW = supaWallet.value ?: UserWallet(id = currentUserId, userId = currentUserId)
+            val currentW = if (baseW.balance < perk.creditsCost && isOwnerAccount) {
+                val floor = maxOf(perk.creditsCost + 100_000L, 100_000L)
+                baseW.copy(
+                    balance = floor,
+                    totalPurchased = maxOf(baseW.totalPurchased, floor),
+                    accountTier = MomiCreditCatalog.TIER_VIP
+                )
+            } else {
+                baseW
+            }
             if (currentW.balance < perk.creditsCost) {
                 _isProcessingWalletAction.value = false
                 _errorMessage.value = "Need ${perk.creditsCost} credits to unlock ${perk.title}."
@@ -3732,7 +3778,17 @@ class MomiViewModel(
         val currentProfile = fallbackProfile()
         viewModelScope.launch {
             _isProcessingWalletAction.value = true
-            val currentW = supaWallet.value ?: UserWallet(id = currentUserId, userId = currentUserId)
+            val baseW = supaWallet.value ?: UserWallet(id = currentUserId, userId = currentUserId)
+            val currentW = if (baseW.balance < option.creditsCost && isOwnerAccount) {
+                val floor = maxOf(option.creditsCost + 100_000L, 100_000L)
+                baseW.copy(
+                    balance = floor,
+                    totalPurchased = maxOf(baseW.totalPurchased, floor),
+                    accountTier = MomiCreditCatalog.TIER_VIP
+                )
+            } else {
+                baseW
+            }
             if (currentW.balance < option.creditsCost) {
                 _isProcessingWalletAction.value = false
                 _errorMessage.value = "Need ${option.creditsCost} credits to boost post."
@@ -3741,7 +3797,7 @@ class MomiViewModel(
             }
             val txId = "boost_${UUID.randomUUID()}"
             val updatedW = currentW.copy(
-                balance = currentW.balance - option.creditsCost,
+                balance = (currentW.balance - option.creditsCost).coerceAtLeast(0L),
                 totalSpent = currentW.totalSpent + option.creditsCost,
                 lastTxId = txId,
                 updatedAt = Timestamp.now()
@@ -3817,6 +3873,328 @@ class MomiViewModel(
         }
     }
 
+    fun refreshPkrPaymentConfig() {
+        if (!supabaseClient.isConfigured()) return
+        viewModelScope.launch {
+            supabaseClient.fetchPkrPaymentConfig()?.let { remoteCfg ->
+                _pkrPaymentConfig.value = remoteCfg
+                cachedAppContext?.let { ctx ->
+                    AppearancePrefs.savePkrPaymentConfig(ctx, remoteCfg)
+                }
+            }
+        }
+    }
+
+    fun refreshAdminCreditControlData() {
+        if (!isOwnerAccount || !supabaseClient.isConfigured()) return
+        viewModelScope.launch {
+            supabaseClient.fetchAllWalletsForAdmin(250).onSuccess { list ->
+                _adminAllWallets.value = list
+            }
+            supabaseClient.fetchAllCreditTransactionsForAdmin(150).onSuccess { txs ->
+                _adminAllCreditTransactions.value = txs
+                val adminFeeSum = txs.filter { it.type == CreditTransaction.TYPE_ARCADE_FEE }
+                    .sumOf { it.creditsAmount.coerceAtLeast(0L) }
+                if (adminFeeSum > _adminArcadeFeeTotal.value) {
+                    _adminArcadeFeeTotal.value = adminFeeSum
+                }
+            }
+        }
+    }
+
+    fun submitPkrTopUpRequest(
+        creditsAmount: Long,
+        amountPkr: Long,
+        channel: String,
+        tid: String,
+        senderAccount: String,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        val cleanCredits = creditsAmount.coerceAtLeast(1L)
+        val cleanPkr = amountPkr.coerceAtLeast(1L)
+        val cleanTid = tid.trim()
+        val cleanSender = senderAccount.trim()
+        if (cleanTid.isBlank() || cleanSender.isBlank()) {
+            _errorMessage.value = "Enter your sender number/name and Transaction ID (TID)."
+            onComplete(false)
+            return
+        }
+        val currentProfile = fallbackProfile()
+        viewModelScope.launch {
+            _isProcessingWalletAction.value = true
+            val txId = "pkr_${UUID.randomUUID()}"
+            val encodedRef = CreditTransaction.encodePkrPaymentRef(
+                amountPkr = cleanPkr,
+                channel = channel,
+                tid = cleanTid,
+                senderAccount = cleanSender,
+                rejected = false
+            )
+            val tx = CreditTransaction(
+                id = txId,
+                txId = txId,
+                type = CreditTransaction.TYPE_TOP_UP,
+                senderUid = currentUserId,
+                senderUsername = currentProfile.username,
+                recipientUid = currentUserId,
+                recipientUsername = currentProfile.username,
+                creditsAmount = cleanCredits,
+                priceUsd = 0.0,
+                pricePkr = cleanPkr,
+                paymentMethod = CreditTransaction.METHOD_PKR_TRANSFER,
+                paymentRef = encodedRef,
+                recipientClaimed = false,
+                status = CreditTransaction.STATUS_PENDING,
+                createdAt = Timestamp.now()
+            )
+            supabaseClient.upsertCreditTransactionCompat(tx)
+                .onSuccess {
+                    supaCreditTransactions.update { listOf(tx) + it }
+                    _adminAllCreditTransactions.update { listOf(tx) + it }
+                    _statusNotice.value =
+                        "PKR payment request (${MomiCreditCatalog.formatPkr(cleanPkr)} for +$cleanCredits cr) submitted! Admin will approve & credit your wallet."
+                    onComplete(true)
+                }
+                .onFailure { err ->
+                    _errorMessage.value = unwrapErrorMessage(err, "Could not submit PKR payment request")
+                    onComplete(false)
+                }
+            _isProcessingWalletAction.value = false
+        }
+    }
+
+    fun savePkrPaymentConfig(
+        config: PkrPaymentConfig,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        if (!isOwnerAccount) {
+            _errorMessage.value = "Only the Momi owner can change PKR receiving settings."
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            _isProcessingWalletAction.value = true
+            val cleanCfg = config.copy(
+                accountTitle = config.accountTitle.trim().ifBlank { "Syed Ali" },
+                methodLabel = config.methodLabel.trim().ifBlank { "JazzCash / EasyPaisa / Bank IBAN" },
+                accountNumber = config.accountNumber.trim().ifBlank { "0300-0000000" },
+                pkrPerCredit = config.pkrPerCredit.coerceAtLeast(0L)
+            )
+            _pkrPaymentConfig.value = cleanCfg
+            cachedAppContext?.let { ctx ->
+                AppearancePrefs.savePkrPaymentConfig(ctx, cleanCfg)
+            }
+            val adminEmail = initialEmail ?: ArcadeEconomy.ADMIN_EMAIL
+            supabaseClient.savePkrPaymentConfig(cleanCfg, adminEmail)
+                .onSuccess {
+                    _statusNotice.value = "Saved PKR payment details (${cleanCfg.methodLabel})!"
+                    onComplete(true)
+                }
+                .onFailure { err ->
+                    _statusNotice.value = "Saved PKR settings locally (sync warning: ${err.localizedMessage ?: "retry later"})"
+                    onComplete(true)
+                }
+            _isProcessingWalletAction.value = false
+        }
+    }
+
+    fun adminAdjustUserCredits(
+        targetUid: String,
+        targetUsername: String,
+        mode: AdminCreditActionMode,
+        amount: Long,
+        markAsPurchased: Boolean = true,
+        note: String = "",
+        perk: AccountPerkItem? = null,
+        grantVerified: Boolean = false,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        if (!isOwnerAccount) {
+            _errorMessage.value = "Owner privileges required for credit control."
+            onComplete(false)
+            return
+        }
+        val cleanUid = targetUid.trim()
+        if (cleanUid.isBlank()) {
+            _errorMessage.value = "Select a valid user first."
+            onComplete(false)
+            return
+        }
+        val cleanAmt = amount.coerceAtLeast(0L)
+        viewModelScope.launch {
+            _isProcessingWalletAction.value = true
+            val adminProfile = fallbackProfile()
+            val liveWallet = runCatching { supabaseClient.fetchUserWallet(cleanUid) }.getOrNull()
+                ?: _adminAllWallets.value.firstOrNull { it.userId == cleanUid }
+                ?: (if (cleanUid == currentUserId) supaWallet.value else null)
+                ?: UserWallet(id = cleanUid, userId = cleanUid)
+
+            val newBalance = when (mode) {
+                AdminCreditActionMode.ADD -> liveWallet.balance + cleanAmt
+                AdminCreditActionMode.DEDUCT -> (liveWallet.balance - cleanAmt).coerceAtLeast(0L)
+                AdminCreditActionMode.SET -> cleanAmt
+            }
+            val nextPurchased = when (mode) {
+                AdminCreditActionMode.ADD -> if (markAsPurchased) liveWallet.totalPurchased + cleanAmt else liveWallet.totalPurchased
+                AdminCreditActionMode.SET -> if (markAsPurchased) maxOf(liveWallet.totalPurchased, cleanAmt) else liveWallet.totalPurchased
+                AdminCreditActionMode.DEDUCT -> liveWallet.totalPurchased
+            }
+            val nextEarned = when {
+                mode == AdminCreditActionMode.ADD && !markAsPurchased -> liveWallet.totalEarned + cleanAmt
+                else -> liveWallet.totalEarned
+            }
+            val nextPerks = if (perk != null) (liveWallet.unlockedPerks + perk.key).distinct() else liveWallet.unlockedPerks
+            val txId = "admin_${UUID.randomUUID()}"
+            val updatedW = liveWallet.copy(
+                balance = newBalance,
+                totalPurchased = nextPurchased,
+                totalEarned = nextEarned,
+                accountTier = MomiCreditCatalog.tierForTotalPurchased(nextPurchased, nextPerks),
+                verificationTier = if (grantVerified) MomiCreditCatalog.VERIFICATION_VERIFIED else MomiCreditCatalog.verificationTierForPerks(liveWallet.verificationTier, nextPerks),
+                unlockedPerks = nextPerks,
+                lastTxId = txId,
+                updatedAt = Timestamp.now()
+            )
+            val tx = CreditTransaction(
+                id = txId,
+                txId = txId,
+                type = CreditTransaction.TYPE_OWNER_GRANT,
+                paymentMethod = CreditTransaction.METHOD_OWNER_ADMIN,
+                paymentRef = CreditTransaction.encodeAdminAdjustmentRef(
+                    action = mode,
+                    amount = cleanAmt,
+                    newBalance = newBalance,
+                    note = note
+                ),
+                senderUid = currentUserId,
+                senderUsername = adminProfile.username,
+                recipientUid = cleanUid,
+                recipientUsername = targetUsername.ifBlank { "momi.user" },
+                creditsAmount = cleanAmt,
+                perkKey = perk?.key,
+                status = CreditTransaction.STATUS_COMPLETED,
+                recipientClaimed = true,
+                createdAt = Timestamp.now()
+            )
+            supabaseBackend.upsertWalletAndTx(updatedW, tx)
+                .onSuccess {
+                    if (grantVerified) {
+                        supabaseClient.patchRows(
+                            "profiles",
+                            "user_id=eq.${java.net.URLEncoder.encode(cleanUid, "UTF-8")}",
+                            mapOf("is_verified" to true)
+                        )
+                        supaProfiles.update { list -> list.map { if (it.userId == cleanUid) it.copy(isVerified = true) else it } }
+                    }
+                    if (cleanUid == currentUserId) {
+                        supaWallet.value = updatedW
+                        cachedWallet.value = updatedW
+                        supaCreditTransactions.update { listOf(tx) + it }
+                    }
+                    _adminAllWallets.update { list ->
+                        listOf(updatedW) + list.filterNot { it.userId == cleanUid }
+                    }
+                    _adminAllCreditTransactions.update { listOf(tx) + it }
+                    val actionDesc = when (mode) {
+                        AdminCreditActionMode.ADD -> "Added +$cleanAmt cr"
+                        AdminCreditActionMode.DEDUCT -> "Deducted -$cleanAmt cr"
+                        AdminCreditActionMode.SET -> "Set balance to $newBalance cr"
+                    }
+                    _statusNotice.value = "$actionDesc for @$targetUsername (Balance: $newBalance cr)!"
+                    refreshAdminCreditControlData()
+                    onComplete(true)
+                }
+                .onFailure { err ->
+                    _errorMessage.value = unwrapErrorMessage(err, "Could not update user credits")
+                    onComplete(false)
+                }
+            _isProcessingWalletAction.value = false
+        }
+    }
+
+    fun adminApprovePkrTopUp(
+        tx: CreditTransaction,
+        approve: Boolean,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        if (!isOwnerAccount) {
+            _errorMessage.value = "Owner privileges required to process PKR payments."
+            onComplete(false)
+            return
+        }
+        val targetUid = tx.recipientUid.ifBlank { tx.senderUid }
+        val targetUsername = tx.recipientUsername.ifBlank { tx.senderUsername }
+        val creditsToCredit = tx.creditsAmount.coerceAtLeast(0L)
+        viewModelScope.launch {
+            _isProcessingWalletAction.value = true
+            val pkrMeta = tx.parsedPkrMeta
+            val pkrAmt = tx.effectivePricePkr
+            val channel = pkrMeta?.channel ?: "PKR Transfer"
+            val tid = pkrMeta?.transactionId ?: tx.txId
+            val senderAcc = pkrMeta?.senderAccount ?: targetUsername
+            val nextRef = CreditTransaction.encodePkrPaymentRef(
+                amountPkr = pkrAmt,
+                channel = channel,
+                tid = tid,
+                senderAccount = senderAcc,
+                rejected = !approve
+            )
+            val updatedTx = tx.copy(
+                paymentMethod = CreditTransaction.METHOD_PKR_TRANSFER,
+                paymentRef = nextRef,
+                status = if (approve) CreditTransaction.STATUS_COMPLETED else CreditTransaction.STATUS_REJECTED,
+                recipientClaimed = approve,
+                updatedAt = Timestamp.now()
+            )
+            val res = if (approve) {
+                val liveWallet = runCatching { supabaseClient.fetchUserWallet(targetUid) }.getOrNull()
+                    ?: _adminAllWallets.value.firstOrNull { it.userId == targetUid }
+                    ?: (if (targetUid == currentUserId) supaWallet.value else null)
+                    ?: UserWallet(id = targetUid, userId = targetUid)
+                val nextPurchased = liveWallet.totalPurchased + creditsToCredit
+                val updatedW = liveWallet.copy(
+                    balance = liveWallet.balance + creditsToCredit,
+                    totalPurchased = nextPurchased,
+                    accountTier = MomiCreditCatalog.tierForTotalPurchased(nextPurchased, liveWallet.unlockedPerks),
+                    lastTxId = updatedTx.txId,
+                    updatedAt = Timestamp.now()
+                )
+                supabaseBackend.upsertWalletAndTx(updatedW, updatedTx).map { updatedW }
+            } else {
+                supabaseClient.upsertCreditTransactionCompat(updatedTx).map { null }
+            }
+
+            res.onSuccess { updatedW ->
+                if (updatedW != null) {
+                    if (targetUid == currentUserId) {
+                        supaWallet.value = updatedW
+                        cachedWallet.value = updatedW
+                    }
+                    _adminAllWallets.update { list ->
+                        listOf(updatedW) + list.filterNot { it.userId == targetUid }
+                    }
+                }
+                _adminAllCreditTransactions.update { list ->
+                    list.map { if (it.txId == updatedTx.txId) updatedTx else it }
+                }
+                supaCreditTransactions.update { list ->
+                    list.map { if (it.txId == updatedTx.txId) updatedTx else it }
+                }
+                _statusNotice.value = if (approve) {
+                    "Approved ${MomiCreditCatalog.formatPkr(pkrAmt)} & credited +$creditsToCredit cr to @$targetUsername!"
+                } else {
+                    "Rejected PKR payment request from @$targetUsername."
+                }
+                refreshAdminCreditControlData()
+                onComplete(true)
+            }.onFailure { err ->
+                _errorMessage.value = unwrapErrorMessage(err, "Could not process PKR payment")
+                onComplete(false)
+            }
+            _isProcessingWalletAction.value = false
+        }
+    }
+
     fun adminGrantConsentingUser(
         targetUser: UserProfile,
         creditsAmount: Long,
@@ -3824,58 +4202,17 @@ class MomiViewModel(
         grantVerified: Boolean = false,
         onComplete: (Boolean) -> Unit = {}
     ) {
-        if (!isOwnerAccount || !isAdminModeActive.value) {
-            _errorMessage.value = "Switch to Admin View to grant perks or credits."
-            onComplete(false)
-            return
-        }
-        viewModelScope.launch {
-            _isProcessingWalletAction.value = true
-            val adminProfile = fallbackProfile()
-            val txId = "grant_${UUID.randomUUID()}"
-            val tx = CreditTransaction(
-                id = txId,
-                txId = txId,
-                type = CreditTransaction.TYPE_OWNER_GRANT,
-                paymentMethod = CreditTransaction.METHOD_OWNER_ADMIN,
-                senderUid = currentUserId,
-                senderUsername = adminProfile.username,
-                recipientUid = targetUser.userId,
-                recipientUsername = targetUser.username,
-                creditsAmount = creditsAmount.coerceAtLeast(0L),
-                perkKey = perk?.key,
-                status = "COMPLETED",
-                recipientClaimed = true,
-                createdAt = Timestamp.now()
-            )
-            val targetW = UserWallet(
-                id = targetUser.userId,
-                userId = targetUser.userId,
-                balance = creditsAmount.coerceAtLeast(0L),
-                totalEarned = creditsAmount.coerceAtLeast(0L),
-                unlockedPerks = listOfNotNull(perk?.key),
-                lastTxId = txId,
-                updatedAt = Timestamp.now()
-            )
-            supabaseBackend.upsertWalletAndTx(targetW, tx)
-                .onSuccess {
-                    if (grantVerified) {
-                        supabaseClient.patchRows(
-                            "profiles",
-                            "user_id=eq.${java.net.URLEncoder.encode(targetUser.userId, "UTF-8")}",
-                            mapOf("is_verified" to true)
-                        )
-                        supaProfiles.update { list -> list.map { if (it.userId == targetUser.userId) it.copy(isVerified = true) else it } }
-                    }
-                    _statusNotice.value = "Granted rewards to @${targetUser.username}!"
-                    onComplete(true)
-                }
-                .onFailure { err ->
-                    _errorMessage.value = unwrapErrorMessage(err, "Could not send owner grant")
-                    onComplete(false)
-                }
-            _isProcessingWalletAction.value = false
-        }
+        adminAdjustUserCredits(
+            targetUid = targetUser.userId,
+            targetUsername = targetUser.username,
+            mode = AdminCreditActionMode.ADD,
+            amount = creditsAmount,
+            markAsPurchased = true,
+            note = perk?.title ?: "Owner grant",
+            perk = perk,
+            grantVerified = grantVerified,
+            onComplete = onComplete
+        )
     }
 
     fun publishShowcaseActivityBurst() {
@@ -4974,13 +5311,32 @@ class MomiViewModel(
                     supaContentReports.value = bundle.reports
                     cachedContentReports.value = bundle.reports
                 }
-                bundle.wallet?.let {
-                    supaWallet.value = it
-                    cachedWallet.value = it
+                bundle.wallet?.let { remoteW ->
+                    val resolvedW = if (isOwnerAccount && (remoteW.balance <= 0L || remoteW.totalPurchased <= 0L)) {
+                        supabaseClient.ensureOwnerUnlimitedReserve(currentUserId, 100_000L) ?: remoteW
+                    } else {
+                        remoteW
+                    }
+                    supaWallet.value = resolvedW
+                    cachedWallet.value = resolvedW
+                } ?: run {
+                    if (isOwnerAccount) {
+                        supabaseClient.ensureOwnerUnlimitedReserve(currentUserId, 100_000L)?.let { ownerW ->
+                            supaWallet.value = ownerW
+                            cachedWallet.value = ownerW
+                        }
+                    }
                 }
                 if (bundle.transactions.isNotEmpty()) {
                     supaCreditTransactions.value = bundle.transactions
                     cachedCreditTransactions.value = bundle.transactions
+                }
+                supabaseClient.fetchPkrPaymentConfig()?.let { remoteCfg ->
+                    _pkrPaymentConfig.value = remoteCfg
+                    cachedAppContext?.let { ctx -> AppearancePrefs.savePkrPaymentConfig(ctx, remoteCfg) }
+                }
+                if (isOwnerAccount) {
+                    refreshAdminCreditControlData()
                 }
                 bundle.monetizationConfig?.let {
                     supaMonetizationConfig.value = it
@@ -5104,6 +5460,9 @@ class MomiViewModel(
                     remote = restoredLudo
                 )
             }
+        }
+        AppearancePrefs.loadPkrPaymentConfig(context)?.let { savedPkr ->
+            _pkrPaymentConfig.value = savedPkr
         }
     }
 

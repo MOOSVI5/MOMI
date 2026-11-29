@@ -398,7 +398,8 @@ data class CreditTransaction(
     val recipientUsername: String = "",
     val creditsAmount: Long = 0L,
     val priceUsd: Double = 0.0,
-    val paymentMethod: String = METHOD_GOOGLE_PLAY,
+    val pricePkr: Long = 0L,
+    val paymentMethod: String = METHOD_PKR_TRANSFER,
     val paymentRef: String? = null,
     val giftKey: String? = null,
     val giftName: String? = null,
@@ -406,10 +407,28 @@ data class CreditTransaction(
     val perkKey: String? = null,
     val postId: String? = null,
     val recipientClaimed: Boolean = true,
-    val status: String = "COMPLETED",
+    val status: String = STATUS_COMPLETED,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
+    val parsedPkrMeta: PkrPaymentMeta?
+        get() = parsePkrPaymentRef(paymentRef)
+
+    val parsedAdminMeta: AdminCreditAdjustmentMeta?
+        get() = parseAdminAdjustmentRef(paymentRef)
+
+    val effectivePricePkr: Long
+        get() = pricePkr.takeIf { it > 0L } ?: parsedPkrMeta?.amountPkr ?: 0L
+
+    val isPkrRejected: Boolean
+        get() = status.equals(STATUS_REJECTED, ignoreCase = true) ||
+            (paymentRef?.startsWith("PKR_REJECTED|") == true)
+
+    val isPkrPendingRequest: Boolean
+        get() = type == TYPE_TOP_UP &&
+            status.equals(STATUS_PENDING, ignoreCase = true) &&
+            !isPkrRejected
+
     companion object {
         const val TYPE_TOP_UP = "TOP_UP"
         const val TYPE_GIFT = "GIFT"
@@ -422,9 +441,101 @@ data class CreditTransaction(
         const val TYPE_ARCADE_REFUND = "ARCADE_REFUND"
 
         const val METHOD_GOOGLE_PLAY = "GOOGLE_PLAY"
+        const val METHOD_PKR_TRANSFER = "PKR_TRANSFER"
         const val METHOD_DEBUG_SANDBOX = "DEBUG_SANDBOX"
         const val METHOD_WALLET_CREDITS = "WALLET_CREDITS"
         const val METHOD_OWNER_ADMIN = "OWNER_ADMIN"
+
+        const val STATUS_PENDING = "PENDING"
+        const val STATUS_COMPLETED = "COMPLETED"
+        const val STATUS_REJECTED = "REJECTED"
+
+        fun encodePkrPaymentRef(
+            amountPkr: Long,
+            channel: String,
+            tid: String,
+            senderAccount: String,
+            rejected: Boolean = false
+        ): String {
+            fun clean(s: String, max: Int) = s.trim().replace("|", "/").take(max)
+            val prefix = if (rejected) "PKR_REJECTED" else "PKR"
+            return "$prefix|${amountPkr.coerceAtLeast(0L)}|${clean(channel, 32)}|${clean(tid, 64)}|${clean(senderAccount, 48)}"
+        }
+
+        fun parsePkrPaymentRef(raw: String?): PkrPaymentMeta? {
+            val s = raw?.trim().orEmpty()
+            if (!s.startsWith("PKR|") && !s.startsWith("PKR_REJECTED|")) return null
+            val parts = s.split('|')
+            if (parts.size < 4) return null
+            val amountPkr = parts[1].toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            return PkrPaymentMeta(
+                amountPkr = amountPkr,
+                channel = parts.getOrNull(2).orEmpty().ifBlank { "JazzCash / EasyPaisa" },
+                transactionId = parts.getOrNull(3).orEmpty(),
+                senderAccount = parts.getOrNull(4).orEmpty(),
+                rejected = parts[0] == "PKR_REJECTED"
+            )
+        }
+
+        fun encodeAdminAdjustmentRef(
+            action: AdminCreditActionMode,
+            amount: Long,
+            newBalance: Long,
+            note: String = ""
+        ): String {
+            val cleanNote = note.trim().replace("|", "/").take(80)
+            return "ADMIN|${action.name}|$amount|$newBalance|$cleanNote"
+        }
+
+        fun parseAdminAdjustmentRef(raw: String?): AdminCreditAdjustmentMeta? {
+            val s = raw?.trim().orEmpty()
+            if (!s.startsWith("ADMIN|")) return null
+            val parts = s.split('|')
+            val action = AdminCreditActionMode.entries.firstOrNull { it.name == parts.getOrNull(1) }
+                ?: AdminCreditActionMode.ADD
+            return AdminCreditAdjustmentMeta(
+                action = action,
+                amount = parts.getOrNull(2)?.toLongOrNull() ?: 0L,
+                resultingBalance = parts.getOrNull(3)?.toLongOrNull() ?: 0L,
+                note = parts.getOrNull(4).orEmpty()
+            )
+        }
+    }
+}
+
+enum class AdminCreditActionMode(val label: String) {
+    ADD("Add (+)"),
+    DEDUCT("Deduct (-)"),
+    SET("Set Balance (=)")
+}
+
+data class PkrPaymentMeta(
+    val amountPkr: Long,
+    val channel: String,
+    val transactionId: String,
+    val senderAccount: String,
+    val rejected: Boolean = false
+)
+
+data class AdminCreditAdjustmentMeta(
+    val action: AdminCreditActionMode,
+    val amount: Long,
+    val resultingBalance: Long,
+    val note: String = ""
+)
+
+data class PkrPaymentConfig(
+    val accountTitle: String = "Syed Ali",
+    val methodLabel: String = "JazzCash / EasyPaisa / Bank IBAN",
+    val accountNumber: String = "0300-0000000",
+    val pkrPerCredit: Long = 0L // 0 = use pack catalog PKR pricing; > 0 = custom PKR per credit rate
+) {
+    fun pricePkrForPackage(pkg: CreditPackageOption): Long =
+        if (pkrPerCredit > 0L) (pkg.credits * pkrPerCredit).coerceAtLeast(1L) else pkg.fallbackPricePkr
+
+    fun pricePkrForCustomCredits(credits: Long): Long {
+        val rate = if (pkrPerCredit > 0L) pkrPerCredit else 4L
+        return (credits.coerceAtLeast(1L) * rate).coerceAtLeast(1L)
     }
 }
 
@@ -461,6 +572,7 @@ data class CreditPackageOption(
     val credits: Long,
     val bonusLabel: String,
     val fallbackPriceUsd: Double,
+    val fallbackPricePkr: Long,
     val isPopular: Boolean = false
 )
 
@@ -498,15 +610,17 @@ object MomiCreditCatalog {
             productId = "momi_credits_50",
             title = "Starter Spark",
             credits = 50L,
-            bonusLabel = "Try gifting live creators",
-            fallbackPriceUsd = 0.99
+            bonusLabel = "Try gifting live creators & Arcade",
+            fallbackPriceUsd = 0.99,
+            fallbackPricePkr = 280L
         ),
         CreditPackageOption(
             productId = "momi_credits_200",
             title = "Creator Pack",
             credits = 200L,
-            bonusLabel = "Popular for live rooms",
+            bonusLabel = "Popular for live rooms & Ludo/Pool",
             fallbackPriceUsd = 2.99,
+            fallbackPricePkr = 840L,
             isPopular = true
         ),
         CreditPackageOption(
@@ -514,23 +628,31 @@ object MomiCreditCatalog {
             title = "Patron Bundle",
             credits = 500L,
             bonusLabel = "+15% value · Unlocks Supporter tier",
-            fallbackPriceUsd = 6.99
+            fallbackPriceUsd = 6.99,
+            fallbackPricePkr = 1_950L
         ),
         CreditPackageOption(
             productId = "momi_credits_1200",
             title = "Studio Vault",
             credits = 1200L,
             bonusLabel = "+25% value · Ready for Creator Pro",
-            fallbackPriceUsd = 14.99
+            fallbackPriceUsd = 14.99,
+            fallbackPricePkr = 4_200L
         ),
         CreditPackageOption(
             productId = "momi_credits_3000",
             title = "VIP Patron",
             credits = 3000L,
             bonusLabel = "Best value · Unlocks VIP status",
-            fallbackPriceUsd = 29.99
+            fallbackPriceUsd = 29.99,
+            fallbackPricePkr = 8_400L
         )
     )
+
+    fun formatPkr(amountPkr: Long): String {
+        val clean = amountPkr.coerceAtLeast(0L)
+        return "PKR %,d".format(java.util.Locale.US, clean)
+    }
 
     val gifts: List<LiveGiftItem> = listOf(
         LiveGiftItem("rose", "Silk Rose", "🌹", 5L, 0xFFE91E63),

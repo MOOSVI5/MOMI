@@ -121,6 +121,7 @@ fun LudoGameScreen(
     leaderboard: List<ArcadeLeaderboardEntry> = emptyList(),
     onRefreshLeaderboard: () -> Unit = {},
     onMatchCompleted: (mode: GamePlayMode, winnerSlot: Int, p1Name: String, p2Name: String, payoutCredits: Long) -> Unit = { _, _, _, _, _ -> },
+    isOwnerAccount: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -1183,7 +1184,8 @@ fun LudoGameScreen(
                             joinedAsCreator = null
                             onLeaveOnlineRoom()
                         },
-                        onDismissError = onDismissRoomError
+                        onDismissError = onDismissRoomError,
+                        isOwnerAccount = isOwnerAccount
                     )
                 }
 

@@ -59,7 +59,37 @@ object AppearancePrefs {
     private const val KEY_AVATAR_REMOVED_PREFIX = "avatar_explicitly_removed_"
     private const val KEY_CACHED_FEED_POSTS = "cached_feed_posts_json"
     private const val KEY_LUDO_LEADERBOARD_JSON = "ludo_leaderboard_json"
+    private const val KEY_PKR_PAYMENT_CONFIG_JSON = "pkr_payment_config_json"
     private const val KEY_VIDEO_RESUME_PREFIX = "video_resume_ms_"
+
+    fun savePkrPaymentConfig(context: Context, config: com.example.data.model.PkrPaymentConfig) {
+        val json = org.json.JSONObject().apply {
+            put("accountTitle", config.accountTitle)
+            put("methodLabel", config.methodLabel)
+            put("accountNumber", config.accountNumber)
+            put("pkrPerCredit", config.pkrPerCredit)
+        }.toString()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PKR_PAYMENT_CONFIG_JSON, json)
+            .apply()
+    }
+
+    fun loadPkrPaymentConfig(context: Context): com.example.data.model.PkrPaymentConfig {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PKR_PAYMENT_CONFIG_JSON, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: return com.example.data.model.PkrPaymentConfig()
+        return runCatching {
+            val o = org.json.JSONObject(raw)
+            com.example.data.model.PkrPaymentConfig(
+                accountTitle = o.optString("accountTitle").ifBlank { "Syed Ali" },
+                methodLabel = o.optString("methodLabel").ifBlank { "JazzCash / EasyPaisa / Bank IBAN" },
+                accountNumber = o.optString("accountNumber").ifBlank { "0300-0000000" },
+                pkrPerCredit = o.optLong("pkrPerCredit", 0L).coerceAtLeast(0L)
+            )
+        }.getOrDefault(com.example.data.model.PkrPaymentConfig())
+    }
 
     fun saveLudoLeaderboardJson(context: Context, json: String) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

@@ -43,6 +43,10 @@ ALTER TABLE public.app_config ADD COLUMN IF NOT EXISTS announcement_title text N
 ALTER TABLE public.app_config ADD COLUMN IF NOT EXISTS announcement_body text NOT NULL DEFAULT '';
 ALTER TABLE public.app_config ADD COLUMN IF NOT EXISTS latest_version_name text NOT NULL DEFAULT '2.3';
 ALTER TABLE public.app_config ADD COLUMN IF NOT EXISTS release_notes text NOT NULL DEFAULT '';
+ALTER TABLE public.app_config ADD COLUMN IF NOT EXISTS pkr_receiver_title text NOT NULL DEFAULT 'Syed Ali';
+ALTER TABLE public.app_config ADD COLUMN IF NOT EXISTS pkr_receiver_method text NOT NULL DEFAULT 'JazzCash / EasyPaisa / Bank IBAN';
+ALTER TABLE public.app_config ADD COLUMN IF NOT EXISTS pkr_receiver_account text NOT NULL DEFAULT '0300-0000000';
+ALTER TABLE public.app_config ADD COLUMN IF NOT EXISTS pkr_per_credit bigint NOT NULL DEFAULT 0;
 
 INSERT INTO public.app_config (id, latest_version_name)
 VALUES ('monetization', '2.3')
@@ -144,9 +148,19 @@ ALTER TABLE public.game_rooms ADD COLUMN IF NOT EXISTS winner_payout_credits big
 ALTER TABLE public.game_rooms ADD COLUMN IF NOT EXISTS settled boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS idx_game_rooms_code ON public.game_rooms(code);
 
+ALTER TABLE public.credit_transactions ADD COLUMN IF NOT EXISTS price_pkr bigint NOT NULL DEFAULT 0;
 ALTER TABLE public.credit_transactions DROP CONSTRAINT IF EXISTS credit_transactions_type_check;
 ALTER TABLE public.credit_transactions ADD CONSTRAINT credit_transactions_type_check
   CHECK (type IN ('TOP_UP', 'GIFT', 'PERK_UNLOCK', 'POST_BOOST', 'OWNER_GRANT', 'ARCADE_STAKE', 'ARCADE_WIN', 'ARCADE_FEE', 'ARCADE_REFUND'));
+ALTER TABLE public.credit_transactions DROP CONSTRAINT IF EXISTS credit_transactions_credits_amount_check;
+ALTER TABLE public.credit_transactions ADD CONSTRAINT credit_transactions_credits_amount_check
+  CHECK (credits_amount >= 0);
+ALTER TABLE public.credit_transactions DROP CONSTRAINT IF EXISTS credit_transactions_payment_method_check;
+ALTER TABLE public.credit_transactions ADD CONSTRAINT credit_transactions_payment_method_check
+  CHECK (payment_method IN ('GOOGLE_PLAY', 'DEBUG_SANDBOX', 'WALLET_CREDITS', 'OWNER_ADMIN', 'PKR_TRANSFER'));
+ALTER TABLE public.credit_transactions DROP CONSTRAINT IF EXISTS credit_transactions_status_check;
+ALTER TABLE public.credit_transactions ADD CONSTRAINT credit_transactions_status_check
+  CHECK (status IN ('COMPLETED', 'PENDING', 'REJECTED'));
 
 ALTER TABLE public.pages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.page_follows ENABLE ROW LEVEL SECURITY;

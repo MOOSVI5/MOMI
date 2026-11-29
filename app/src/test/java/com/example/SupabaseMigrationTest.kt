@@ -1151,8 +1151,85 @@ class SupabaseMigrationTest {
         assertTrue(sql.contains("games_played"))
         assertTrue(sql.contains("record_ludo_match_result"))
     }
+
+    @Test
+    fun ownerUnlimitedCreditsPkrPricingAndAdminControlCodecsWork() {
+        // Owner bypasses bought-credit and balance gate completely
+        assertNull(
+            com.example.data.model.ArcadeEconomy.validateBoughtCreditsForStake(
+                wallet = null,
+                stakeCredits = 500L,
+                isOwnerAccount = true
+            )
+        )
+        assertNull(
+            com.example.data.model.ArcadeEconomy.validateBoughtCreditsForStake(
+                wallet = UserWallet(userId = "owner", balance = 0L, totalPurchased = 0L),
+                stakeCredits = 5000L,
+                isOwnerAccount = true
+            )
+        )
+
+        // Default PKR catalog pricing & formatting
+        val defaultPkr = com.example.data.model.PkrPaymentConfig()
+        val firstPack = com.example.data.model.MomiCreditCatalog.packages.first()
+        assertEquals(280L, defaultPkr.pricePkrForPackage(firstPack))
+        assertEquals("PKR 1,950", com.example.data.model.MomiCreditCatalog.formatPkr(1950L))
+        assertEquals(400L, defaultPkr.pricePkrForCustomCredits(100L))
+
+        // Custom PKR-per-credit override applies to both packs and custom credits
+        val customRatePkr = com.example.data.model.PkrPaymentConfig(pkrPerCredit = 5L)
+        assertEquals(250L, customRatePkr.pricePkrForPackage(firstPack))
+        assertEquals(1250L, customRatePkr.pricePkrForCustomCredits(250L))
+
+        // PKR payment reference encoding/decoding (pending & rejected)
+        val encodedPending = com.example.data.model.CreditTransaction.encodePkrPaymentRef(
+            amountPkr = 1950L,
+            channel = "JazzCash",
+            tid = "TID-998877",
+            senderAccount = "0300-1122334",
+            rejected = false
+        )
+        val pendingTx = com.example.data.model.CreditTransaction(
+            txId = "pkr_1",
+            type = com.example.data.model.CreditTransaction.TYPE_TOP_UP,
+            creditsAmount = 500L,
+            pricePkr = 1950L,
+            paymentMethod = com.example.data.model.CreditTransaction.METHOD_PKR_TRANSFER,
+            paymentRef = encodedPending,
+            status = com.example.data.model.CreditTransaction.STATUS_PENDING
+        )
+        assertTrue(pendingTx.isPkrPendingRequest)
+        assertFalse(pendingTx.isPkrRejected)
+        assertEquals(1950L, pendingTx.effectivePricePkr)
+        assertEquals("JazzCash", pendingTx.parsedPkrMeta?.channel)
+        assertEquals("TID-998877", pendingTx.parsedPkrMeta?.transactionId)
+
+        val encodedRejected = com.example.data.model.CreditTransaction.encodePkrPaymentRef(
+            amountPkr = 1950L,
+            channel = "JazzCash",
+            tid = "TID-998877",
+            senderAccount = "0300-1122334",
+            rejected = true
+        )
+        val rejectedTx = pendingTx.copy(
+            paymentRef = encodedRejected,
+            status = com.example.data.model.CreditTransaction.STATUS_REJECTED
+        )
+        assertTrue(rejectedTx.isPkrRejected)
+        assertFalse(rejectedTx.isPkrPendingRequest)
+
+        // Admin adjustment ref round-trip
+        val adminRef = com.example.data.model.CreditTransaction.encodeAdminAdjustmentRef(
+            action = com.example.data.model.AdminCreditActionMode.SET,
+            amount = 50_000L,
+            newBalance = 50_000L,
+            note = "Owner Reserve Set"
+        )
+        val parsedAdmin = com.example.data.model.CreditTransaction.parseAdminAdjustmentRef(adminRef)
+        assertNotNull(parsedAdmin)
+        assertEquals(com.example.data.model.AdminCreditActionMode.SET, parsedAdmin!!.action)
+        assertEquals(50_000L, parsedAdmin.resultingBalance)
+        assertEquals("Owner Reserve Set", parsedAdmin.note)
+    }
 }
-
-
-
-

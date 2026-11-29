@@ -455,6 +455,7 @@ fun OnlineRoomLobbyCard(
     onJoinRoom: (String) -> Unit,
     onLeaveRoom: () -> Unit,
     onDismissError: () -> Unit,
+    isOwnerAccount: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var codeInput by remember { mutableStateOf("") }
@@ -571,7 +572,11 @@ fun OnlineRoomLobbyCard(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     val bal = wallet?.balance ?: 0L
-                    val boughtTag = if ((wallet?.totalPurchased ?: 0L) > 0L) "$bal cr" else "$bal cr (Buy to stake)"
+                    val boughtTag = when {
+                        isOwnerAccount -> "∞ Unlimited (Admin)"
+                        (wallet?.totalPurchased ?: 0L) > 0L -> "$bal cr"
+                        else -> "$bal cr (Buy in PKR)"
+                    }
                     Text(
                         text = boughtTag,
                         color = GamesColors.GoldLight,
@@ -620,8 +625,8 @@ fun OnlineRoomLobbyCard(
             val breakdown = remember(selectedStakeCredits) {
                 ArcadeEconomy.computePotBreakdown(selectedStakeCredits)
             }
-            val stakeEligibilityErr = remember(wallet, selectedStakeCredits) {
-                ArcadeEconomy.validateBoughtCreditsForStake(wallet, selectedStakeCredits)
+            val stakeEligibilityErr = remember(wallet, selectedStakeCredits, isOwnerAccount) {
+                ArcadeEconomy.validateBoughtCreditsForStake(wallet, selectedStakeCredits, isOwnerAccount)
             }
             if (selectedStakeCredits > 0L) {
                 Spacer(modifier = Modifier.height(8.dp))

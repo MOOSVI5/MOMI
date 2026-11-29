@@ -84,6 +84,7 @@ fun UserProfileScreen(
     onOpenWallet: () -> Unit = {},
     onShareProfile: (UserProfile) -> Unit,
     onOpenUserProfile: (String) -> Unit,
+    isOwnerAccount: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -175,7 +176,8 @@ fun UserProfileScreen(
                 showGiftSheet = false
                 onOpenWallet()
             },
-            onDismiss = { showGiftSheet = false }
+            onDismiss = { showGiftSheet = false },
+            isOwnerAccount = isOwnerAccount
         )
     }
 

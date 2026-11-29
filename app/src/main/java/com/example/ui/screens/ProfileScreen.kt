@@ -101,6 +101,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.data.model.AccountPerkItem
 import com.example.data.model.AdMonetizationConfig
+import com.example.data.model.AdminCreditActionMode
 import com.example.data.model.ContentReport
 import com.example.data.model.FollowEdge
 import com.example.data.model.ModerationScopes
@@ -209,6 +210,8 @@ fun ProfileScreen(
     onSaveMonetizationConfig: (AdMonetizationConfig, (Boolean) -> Unit) -> Unit = { _, _ -> },
     onUpdatePartnerConsent: (Boolean) -> Unit = {},
     onGrantConsentingUser: (UserProfile, Long, AccountPerkItem?, Boolean) -> Unit = { _, _, _, _ -> },
+    adminAllWallets: List<UserWallet> = emptyList(),
+    onAdjustUserCredits: ((targetUser: UserProfile, mode: AdminCreditActionMode, amount: Long, markAsPurchased: Boolean, perk: AccountPerkItem?, grantVerified: Boolean) -> Unit)? = null,
     onAdminSetPostRecommended: (Post, Boolean, String) -> Unit = { _, _, _ -> },
     isSupabaseConfigured: Boolean = false,
     supabaseStatus: String? = null,
@@ -872,7 +875,11 @@ fun ProfileScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Momi Pay & Credits (${wallet?.balance ?: 0L} cr)",
+                        text = if (isOwnerAccount) {
+                            "Momi Pay & Credits (∞ Unlimited)"
+                        } else {
+                            "Momi Pay & Credits (${wallet?.balance ?: 0L} cr)"
+                        },
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -983,7 +990,9 @@ fun ProfileScreen(
             isProcessing = isSavingMonetization,
             onGrantCreator = onGrantConsentingUser,
             onRecommendPost = onAdminSetPostRecommended,
-            onDismiss = { showOwnerGrantsSheet = false }
+            onDismiss = { showOwnerGrantsSheet = false },
+            allWallets = adminAllWallets,
+            onAdjustCredits = onAdjustUserCredits
         )
     }
 
@@ -1450,7 +1459,11 @@ fun ProfileScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "${MediaAssets.formatCompactCount(creditBalance)} Credits",
+                                    text = if (isOwnerAccount) {
+                                        "∞ Unlimited Credits"
+                                    } else {
+                                        "${MediaAssets.formatCompactCount(creditBalance)} Credits"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,

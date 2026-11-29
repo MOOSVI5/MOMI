@@ -381,7 +381,7 @@ class SupabasePrimaryBackend(
         val wRes = client.upsertRows("wallets", listOf(MomiSupabaseSchema.toWalletRow(wallet)), onConflict = "user_id")
         if (wRes.isFailure) return wRes.map { Unit }
         if (tx != null) {
-            return client.upsertRows("credit_transactions", listOf(MomiSupabaseSchema.toCreditTransactionRow(tx)), onConflict = "tx_id").map { Unit }
+            return client.upsertCreditTransactionCompat(tx)
         }
         return Result.success(Unit)
     }

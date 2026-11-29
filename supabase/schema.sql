@@ -413,9 +413,10 @@ CREATE TABLE IF NOT EXISTS public.credit_transactions (
   sender_username text NOT NULL,
   recipient_uid text NOT NULL,
   recipient_username text NOT NULL,
-  credits_amount bigint NOT NULL CHECK (credits_amount BETWEEN 0 AND 5000),
+  credits_amount bigint NOT NULL CHECK (credits_amount >= 0),
   price_usd numeric(12,2) NOT NULL DEFAULT 0 CHECK (price_usd >= 0),
-  payment_method text NOT NULL CHECK (payment_method IN ('GOOGLE_PLAY', 'DEBUG_SANDBOX', 'WALLET_CREDITS', 'OWNER_ADMIN')),
+  price_pkr bigint NOT NULL DEFAULT 0 CHECK (price_pkr >= 0),
+  payment_method text NOT NULL CHECK (payment_method IN ('GOOGLE_PLAY', 'DEBUG_SANDBOX', 'WALLET_CREDITS', 'OWNER_ADMIN', 'PKR_TRANSFER')),
   payment_ref text,
   gift_key text,
   gift_name text,
@@ -423,7 +424,7 @@ CREATE TABLE IF NOT EXISTS public.credit_transactions (
   perk_key text,
   post_id text,
   recipient_claimed boolean NOT NULL DEFAULT true,
-  status text NOT NULL DEFAULT 'COMPLETED' CHECK (status IN ('COMPLETED', 'PENDING')),
+  status text NOT NULL DEFAULT 'COMPLETED' CHECK (status IN ('COMPLETED', 'PENDING', 'REJECTED')),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -446,6 +447,10 @@ CREATE TABLE IF NOT EXISTS public.app_config (
   announcement_body text NOT NULL DEFAULT '',
   latest_version_name text NOT NULL DEFAULT '2.3',
   release_notes text NOT NULL DEFAULT '',
+  pkr_receiver_title text NOT NULL DEFAULT 'Syed Ali',
+  pkr_receiver_method text NOT NULL DEFAULT 'JazzCash / EasyPaisa / Bank IBAN',
+  pkr_receiver_account text NOT NULL DEFAULT '0300-0000000',
+  pkr_per_credit bigint NOT NULL DEFAULT 0 CHECK (pkr_per_credit >= 0),
   updated_by_email text NOT NULL DEFAULT '',
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -1088,6 +1093,7 @@ DECLARE
   v_room public.game_rooms%ROWTYPE;
   v_wallet public.wallets%ROWTYPE;
   v_tx_id text;
+  v_is_owner boolean := false;
 BEGIN
   SELECT * INTO v_room FROM public.game_rooms WHERE code = p_room_code FOR UPDATE;
   IF NOT FOUND THEN
@@ -1103,12 +1109,27 @@ BEGIN
     RETURN jsonb_build_object('ok', true, 'stake', v_room.stake_credits, 'newBalance', coalesce(v_wallet.balance, 0));
   END IF;
 
-  SELECT * INTO v_wallet FROM public.wallets WHERE user_id = p_player_uid FOR UPDATE;
-  IF NOT FOUND OR v_wallet.total_purchased <= 0 THEN
-    RAISE EXCEPTION 'Credits must be bought in Wallet before entering staked matches.';
-  END IF;
-  IF v_wallet.balance < v_room.stake_credits THEN
-    RAISE EXCEPTION 'Insufficient bought credits. Need % credits.', v_room.stake_credits;
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE user_id = p_player_uid AND lower(email) = 'syali6511@gmail.com'
+  ) INTO v_is_owner;
+
+  IF v_is_owner THEN
+    INSERT INTO public.wallets(user_id, balance, total_purchased, account_tier)
+    VALUES (p_player_uid, greatest(100000, v_room.stake_credits * 10), greatest(100000, v_room.stake_credits * 10), 'VIP')
+    ON CONFLICT (user_id) DO UPDATE
+    SET balance = greatest(public.wallets.balance, v_room.stake_credits + 100000),
+        total_purchased = greatest(public.wallets.total_purchased, 100000),
+        updated_at = now();
+    SELECT * INTO v_wallet FROM public.wallets WHERE user_id = p_player_uid FOR UPDATE;
+  ELSE
+    SELECT * INTO v_wallet FROM public.wallets WHERE user_id = p_player_uid FOR UPDATE;
+    IF NOT FOUND OR v_wallet.total_purchased <= 0 THEN
+      RAISE EXCEPTION 'Credits must be purchased in PKR in Wallet before entering staked matches.';
+    END IF;
+    IF v_wallet.balance < v_room.stake_credits THEN
+      RAISE EXCEPTION 'Insufficient bought credits. Need % credits.', v_room.stake_credits;
+    END IF;
   END IF;
 
   UPDATE public.wallets

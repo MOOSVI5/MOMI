@@ -106,6 +106,7 @@ fun LiveViewerScreen(
     onOpenWallet: () -> Unit,
     onAuthorClick: (userId: String, username: String) -> Unit,
     onClose: () -> Unit,
+    isOwnerAccount: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
@@ -187,7 +188,8 @@ fun LiveViewerScreen(
                 showGiftSheet = false
                 onOpenWallet()
             },
-            onDismiss = { showGiftSheet = false }
+            onDismiss = { showGiftSheet = false },
+            isOwnerAccount = isOwnerAccount
         )
     }
 

@@ -38,10 +38,20 @@ CREATE INDEX IF NOT EXISTS idx_game_rooms_code ON public.game_rooms(code);
 CREATE INDEX IF NOT EXISTS idx_game_rooms_updated ON public.game_rooms(updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_game_rooms_finished ON public.game_rooms(status, updated_at DESC);
 
--- Allow Arcade stake, win, fee & refund entries in credit_transactions
+-- Allow Arcade stake, win, fee & refund entries + PKR & Admin Control amounts in credit_transactions
+ALTER TABLE public.credit_transactions ADD COLUMN IF NOT EXISTS price_pkr bigint NOT NULL DEFAULT 0;
 ALTER TABLE public.credit_transactions DROP CONSTRAINT IF EXISTS credit_transactions_type_check;
 ALTER TABLE public.credit_transactions ADD CONSTRAINT credit_transactions_type_check
   CHECK (type IN ('TOP_UP', 'GIFT', 'PERK_UNLOCK', 'POST_BOOST', 'OWNER_GRANT', 'ARCADE_STAKE', 'ARCADE_WIN', 'ARCADE_FEE', 'ARCADE_REFUND'));
+ALTER TABLE public.credit_transactions DROP CONSTRAINT IF EXISTS credit_transactions_credits_amount_check;
+ALTER TABLE public.credit_transactions ADD CONSTRAINT credit_transactions_credits_amount_check
+  CHECK (credits_amount >= 0);
+ALTER TABLE public.credit_transactions DROP CONSTRAINT IF EXISTS credit_transactions_payment_method_check;
+ALTER TABLE public.credit_transactions ADD CONSTRAINT credit_transactions_payment_method_check
+  CHECK (payment_method IN ('GOOGLE_PLAY', 'DEBUG_SANDBOX', 'WALLET_CREDITS', 'OWNER_ADMIN', 'PKR_TRANSFER'));
+ALTER TABLE public.credit_transactions DROP CONSTRAINT IF EXISTS credit_transactions_status_check;
+ALTER TABLE public.credit_transactions ADD CONSTRAINT credit_transactions_status_check
+  CHECK (status IN ('COMPLETED', 'PENDING', 'REJECTED'));
 
 CREATE OR REPLACE FUNCTION public.touch_updated_at()
 RETURNS trigger
@@ -93,6 +103,7 @@ DECLARE
   v_room public.game_rooms%ROWTYPE;
   v_wallet public.wallets%ROWTYPE;
   v_tx_id text;
+  v_is_owner boolean := false;
 BEGIN
   SELECT * INTO v_room FROM public.game_rooms WHERE code = p_room_code FOR UPDATE;
   IF NOT FOUND THEN
@@ -109,12 +120,27 @@ BEGIN
     RETURN jsonb_build_object('ok', true, 'stake', v_room.stake_credits, 'newBalance', coalesce(v_wallet.balance, 0));
   END IF;
 
-  SELECT * INTO v_wallet FROM public.wallets WHERE user_id = p_player_uid FOR UPDATE;
-  IF NOT FOUND OR v_wallet.total_purchased <= 0 THEN
-    RAISE EXCEPTION 'Credits must be bought in Wallet before entering staked matches.';
-  END IF;
-  IF v_wallet.balance < v_room.stake_credits THEN
-    RAISE EXCEPTION 'Insufficient bought credits. Need % credits.', v_room.stake_credits;
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE user_id = p_player_uid AND lower(email) = 'syali6511@gmail.com'
+  ) INTO v_is_owner;
+
+  IF v_is_owner THEN
+    INSERT INTO public.wallets(user_id, balance, total_purchased, account_tier)
+    VALUES (p_player_uid, greatest(100000, v_room.stake_credits * 10), greatest(100000, v_room.stake_credits * 10), 'VIP')
+    ON CONFLICT (user_id) DO UPDATE
+    SET balance = greatest(public.wallets.balance, v_room.stake_credits + 100000),
+        total_purchased = greatest(public.wallets.total_purchased, 100000),
+        updated_at = now();
+    SELECT * INTO v_wallet FROM public.wallets WHERE user_id = p_player_uid FOR UPDATE;
+  ELSE
+    SELECT * INTO v_wallet FROM public.wallets WHERE user_id = p_player_uid FOR UPDATE;
+    IF NOT FOUND OR v_wallet.total_purchased <= 0 THEN
+      RAISE EXCEPTION 'Credits must be purchased in PKR in Wallet before entering staked matches.';
+    END IF;
+    IF v_wallet.balance < v_room.stake_credits THEN
+      RAISE EXCEPTION 'Insufficient bought credits. Need % credits.', v_room.stake_credits;
+    END IF;
   END IF;
 
   UPDATE public.wallets

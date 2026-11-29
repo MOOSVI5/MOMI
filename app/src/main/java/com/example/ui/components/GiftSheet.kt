@@ -59,11 +59,12 @@ fun SendGiftBottomSheet(
     isProcessing: Boolean,
     onSendGift: (LiveGiftItem) -> Unit,
     onOpenWallet: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isOwnerAccount: Boolean = false
 ) {
     val balance = wallet?.balance ?: 0L
     var selectedGift by remember { mutableStateOf(MomiCreditCatalog.gifts.first()) }
-    val hasEnoughCredits = balance >= selectedGift.creditsCost
+    val hasEnoughCredits = isOwnerAccount || balance >= selectedGift.creditsCost
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -126,7 +127,7 @@ fun SendGiftBottomSheet(
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = "$balance cr",
+                            text = if (isOwnerAccount) "∞ Unlimited" else "$balance cr",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
