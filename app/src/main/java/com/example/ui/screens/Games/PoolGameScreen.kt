@@ -38,6 +38,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +57,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,6 +68,8 @@ import com.example.data.model.PoolBall
 import com.example.data.model.PoolEngine
 import com.example.data.model.PoolGameState
 import com.example.data.model.PoolGroup
+import com.example.data.model.UserProfile
+import com.example.data.model.UserWallet
 import com.example.data.supabase.SupabaseRealtimeStatus
 import kotlin.math.hypot
 import kotlinx.coroutines.delay
@@ -76,20 +81,28 @@ fun PoolGameScreen(
     realtimeStatus: SupabaseRealtimeStatus,
     isRoomBusy: Boolean,
     roomError: String?,
-    onCreateOnlineRoom: (Map<String, Any?>) -> Unit,
+    onCreateOnlineRoom: (Map<String, Any?>, Long) -> Unit,
     onJoinOnlineRoom: (String) -> Unit,
     onPushOnlineState: (code: String, status: String, stateMap: Map<String, Any?>, turn: Int, winner: String) -> Unit,
     onLeaveOnlineRoom: () -> Unit,
     onDismissRoomError: () -> Unit,
     onBack: () -> Unit,
+    wallet: UserWallet? = null,
+    inviteCreators: List<UserProfile> = emptyList(),
+    initialAutoJoinCode: String? = null,
+    onAutoJoinConsumed: () -> Unit = {},
+    onOpenWallet: () -> Unit = {},
+    onInviteCreator: (UserProfile, String, Long) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var mode by remember { mutableStateOf(GamePlayMode.SAME_DEVICE) }
     var joinedAsCreator by remember { mutableStateOf<Boolean?>(null) }
+    var selectedStakeCredits by remember { mutableLongStateOf(0L) }
 
     var gameState by remember { mutableStateOf(PoolGameState()) }
     var simBalls by remember { mutableStateOf(gameState.balls) }
     var isSimulating by remember { mutableStateOf(false) }
+    var turnSecondsLeft by remember { mutableIntStateOf(30) }
 
     // Aim gesture state in logical table coordinates (0..TABLE_W, 0..TABLE_H)
     var isAiming by remember { mutableStateOf(false) }
@@ -124,11 +137,21 @@ fun PoolGameScreen(
         onBack()
     }
 
+    LaunchedEffect(initialAutoJoinCode) {
+        val code = initialAutoJoinCode?.trim()
+        if (!code.isNullOrBlank()) {
+            mode = GamePlayMode.ONLINE
+            joinedAsCreator = false
+            onJoinOnlineRoom(code)
+            onAutoJoinConsumed()
+        }
+    }
+
     // Apply incoming Supabase updates in Online mode when not mid-simulation
     LaunchedEffect(activeRoom, mode, isSimulating) {
         if (mode == GamePlayMode.ONLINE && activeRoom != null && activeRoom.game == GameType.POOL && !isSimulating) {
             val remote = PoolEngine.stateFromMap(activeRoom.stateMap, activeRoom.turn)
-            if (remote.shotSeq >= gameState.shotSeq || gameState.shotSeq == 0) {
+            if (remote.shotSeq > gameState.shotSeq || remote.reactionSeq > gameState.reactionSeq || gameState.shotSeq == 0) {
                 gameState = remote
                 simBalls = remote.balls
             }
@@ -237,6 +260,34 @@ fun PoolGameScreen(
         GamePlayMode.ONLINE -> onlineReady && gameState.currentTurn == localPlayerNumber
     }
 
+    // 30-second Turn Timer
+    LaunchedEffect(mode, gameState.currentTurn, gameState.shotSeq, gameState.winner, onlineReady, isSimulating) {
+        turnSecondsLeft = 30
+        if (gameState.winner != 0 || isSimulating) return@LaunchedEffect
+        if (mode == GamePlayMode.ONLINE && !onlineReady) return@LaunchedEffect
+        while (turnSecondsLeft > 0) {
+            delay(1000L)
+            turnSecondsLeft -= 1
+        }
+        val shouldAutoPass = when (mode) {
+            GamePlayMode.SAME_DEVICE -> true
+            GamePlayMode.VS_COMPUTER -> gameState.currentTurn == 1
+            GamePlayMode.ONLINE -> gameState.currentTurn == localPlayerNumber
+        }
+        if (shouldAutoPass && gameState.winner == 0 && !isSimulating) {
+            val nextTurn = if (gameState.currentTurn == 1) 2 else 1
+            val nextLabel = if (nextTurn == 1) p1Label else p2Label
+            val timedOut = gameState.copy(
+                currentTurn = nextTurn,
+                ballInHand = false,
+                statusMessage = "Time's up! $nextLabel's turn",
+                shotSeq = gameState.shotSeq + 1
+            )
+            gameState = timedOut
+            syncIfOnline(timedOut)
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -299,12 +350,18 @@ fun PoolGameScreen(
                     realtimeStatus = realtimeStatus,
                     isBusy = isRoomBusy,
                     errorMessage = roomError,
+                    wallet = wallet,
+                    selectedStakeCredits = selectedStakeCredits,
+                    onSelectStakeCredits = { selectedStakeCredits = it },
+                    inviteCreators = inviteCreators,
+                    onOpenWallet = onOpenWallet,
+                    onInviteCreator = onInviteCreator,
                     onCreateRoom = {
                         joinedAsCreator = true
                         val fresh = PoolGameState(statusMessage = "Break shot! Drag from cue ball to aim")
                         gameState = fresh
                         simBalls = fresh.balls
-                        onCreateOnlineRoom(PoolEngine.stateToMap(fresh))
+                        onCreateOnlineRoom(PoolEngine.stateToMap(fresh), selectedStakeCredits)
                     },
                     onJoinRoom = { code ->
                         joinedAsCreator = false
@@ -316,6 +373,35 @@ fun PoolGameScreen(
                     },
                     onDismissError = onDismissRoomError
                 )
+            }
+
+            // Active Online Stake / Match Pot Banner
+            if (mode == GamePlayMode.ONLINE && activeRoom != null && activeRoom.player2Name.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = (if (activeRoom.isStaked) GamesColors.Gold else GamesColors.Success).copy(alpha = 0.14f),
+                    border = BorderStroke(
+                        1.dp,
+                        (if (activeRoom.isStaked) GamesColors.Gold else GamesColors.Success).copy(alpha = 0.42f)
+                    )
+                ) {
+                    Text(
+                        text = if (activeRoom.isStaked) {
+                            "Pot ${activeRoom.breakdown.totalPot} cr • Winner +${activeRoom.winnerPayoutCredits} cr • Fee ${activeRoom.adminFeeCredits} cr"
+                        } else {
+                            "FREE ONLINE MATCH • Room #${activeRoom.code}"
+                        },
+                        color = if (activeRoom.isStaked) GamesColors.GoldLight else GamesColors.Success,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
 
             // Players + Assigned Groups Row
@@ -338,6 +424,14 @@ fun PoolGameScreen(
                     isActive = gameState.currentTurn == 2 && gameState.winner == 0,
                     isWinner = gameState.winner == 2,
                     modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (gameState.winner == 0 && onlineReady && !isSimulating) {
+                TurnTimerBar(
+                    secondsLeft = turnSecondsLeft,
+                    maxSeconds = 30,
+                    turnOwnerLabel = if (gameState.currentTurn == 1) p1Label else p2Label
                 )
             }
 
@@ -670,6 +764,27 @@ fun PoolGameScreen(
                 }
             }
 
+            // Live Emoji Reactions Bar
+            ArcadeReactionBar(
+                enabled = onlineReady,
+                latestReactionEmoji = gameState.reactionEmoji,
+                latestReactionBy = gameState.reactionBy,
+                onSendReaction = { emoji ->
+                    val senderLabel = when (mode) {
+                        GamePlayMode.ONLINE -> if (localPlayerNumber == 1) p1Label else p2Label
+                        GamePlayMode.VS_COMPUTER -> playerName.ifBlank { "You" }
+                        GamePlayMode.SAME_DEVICE -> if (gameState.currentTurn == 1) p1Label else p2Label
+                    }
+                    val updated = gameState.copy(
+                        reactionEmoji = emoji,
+                        reactionBy = senderLabel,
+                        reactionSeq = gameState.reactionSeq + 1
+                    )
+                    gameState = updated
+                    syncIfOnline(updated)
+                }
+            )
+
             // Bottom Status / Winner Dock
             GamesGlassCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -678,6 +793,11 @@ fun PoolGameScreen(
             ) {
                 if (gameState.winner != 0) {
                     val winnerName = if (gameState.winner == 1) p1Label else p2Label
+                    val stakedSummary = if (mode == GamePlayMode.ONLINE && activeRoom?.isStaked == true) {
+                        "+${activeRoom.winnerPayoutCredits} cr to winner • ${activeRoom.adminFeeCredits} cr Admin fee"
+                    } else {
+                        gameState.statusMessage
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -702,9 +822,10 @@ fun PoolGameScreen(
                                     fontWeight = FontWeight.Black
                                 )
                                 Text(
-                                    text = gameState.statusMessage,
-                                    color = GamesColors.TextMuted,
+                                    text = stakedSummary,
+                                    color = if (mode == GamePlayMode.ONLINE && activeRoom?.isStaked == true) GamesColors.Success else GamesColors.TextMuted,
                                     fontSize = 11.5.sp,
+                                    fontWeight = if (mode == GamePlayMode.ONLINE && activeRoom?.isStaked == true) FontWeight.Bold else FontWeight.Normal,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -712,8 +833,15 @@ fun PoolGameScreen(
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         GoldGradientButton(
-                            text = "Re-Rack",
-                            onClick = { resetRack() },
+                            text = if (mode == GamePlayMode.ONLINE && activeRoom?.isStaked == true) "New Match" else "Rematch",
+                            onClick = {
+                                if (mode == GamePlayMode.ONLINE && activeRoom?.isStaked == true) {
+                                    joinedAsCreator = null
+                                    onLeaveOnlineRoom()
+                                } else {
+                                    resetRack()
+                                }
+                            },
                             modifier = Modifier.width(124.dp),
                             testTag = "pool_play_again_button"
                         )

@@ -887,6 +887,83 @@ class SupabaseMigrationTest {
         val sqlText = gameRoomsSqlFile!!.readText()
         assertTrue(sqlText.contains("public.game_rooms"))
         assertTrue(sqlText.contains("supabase_realtime"))
+        assertTrue(sqlText.contains("arcade_escrow_stake"))
+        assertTrue(sqlText.contains("arcade_settle_match"))
+    }
+
+    @Test
+    fun arcadeEconomyCommissionAndBoughtCreditValidationWork() {
+        // Free match -> 0 pot, 0 fee, 0 payout
+        val free = com.example.data.model.ArcadeEconomy.computePotBreakdown(0L)
+        assertEquals(0L, free.totalPot)
+        assertEquals(0L, free.adminFee)
+        assertEquals(0L, free.winnerPayout)
+
+        // 5 vs 5 credits -> total pot 10, 5% ceil = 1 -> min fee 2 -> winner gets 8
+        val stake5 = com.example.data.model.ArcadeEconomy.computePotBreakdown(5L)
+        assertEquals(10L, stake5.totalPot)
+        assertEquals(2L, stake5.adminFee)
+        assertEquals(8L, stake5.winnerPayout)
+
+        // 50 vs 50 credits -> total pot 100, 5% = 5 -> winner gets 95
+        val stake50 = com.example.data.model.ArcadeEconomy.computePotBreakdown(50L)
+        assertEquals(100L, stake50.totalPot)
+        assertEquals(5L, stake50.adminFee)
+        assertEquals(95L, stake50.winnerPayout)
+
+        // Free matches always allowed regardless of wallet purchase history
+        assertNull(com.example.data.model.ArcadeEconomy.validateBoughtCreditsForStake(null, 0L))
+
+        // Earned/free credits without totalPurchased > 0 must be rejected for staked play
+        val unboughtWallet = com.example.data.model.UserWallet(
+            userId = "u1",
+            balance = 50L,
+            totalPurchased = 0L
+        )
+        assertNotNull(com.example.data.model.ArcadeEconomy.validateBoughtCreditsForStake(unboughtWallet, 5L))
+
+        // Insufficient balance rejected
+        val lowBoughtWallet = com.example.data.model.UserWallet(
+            userId = "u1",
+            balance = 4L,
+            totalPurchased = 20L
+        )
+        assertNotNull(com.example.data.model.ArcadeEconomy.validateBoughtCreditsForStake(lowBoughtWallet, 5L))
+
+        // Bought wallet with enough balance accepted
+        val validWallet = com.example.data.model.UserWallet(
+            userId = "u1",
+            balance = 25L,
+            totalPurchased = 25L
+        )
+        assertNull(com.example.data.model.ArcadeEconomy.validateBoughtCreditsForStake(validWallet, 5L))
+    }
+
+    @Test
+    fun arcadeInviteCodecAndVideoChaptersWork() {
+        val encoded = com.example.data.model.ArcadeInviteCodec.encodeInviteMessage(
+            game = com.example.data.model.GameType.POOL,
+            roomCode = "482910",
+            stakeCredits = 10L
+        )
+        val parsed = com.example.data.model.ArcadeInviteCodec.parseInviteMessage(encoded)
+        assertNotNull(parsed)
+        assertEquals(com.example.data.model.GameType.POOL, parsed!!.game)
+        assertEquals("482910", parsed.roomCode)
+        assertEquals(10L, parsed.stakeCredits)
+        assertNull(com.example.data.model.ArcadeInviteCodec.parseInviteMessage("Hey wanna play later?"))
+
+        val chapters = com.example.util.VideoChapterCodec.parseChapters(
+            caption = "Full match highlights!\n00:00 Intro\n1:15 Break & Run\n01:02:30 Final 8-Ball\n99:99 Bad",
+            maxDurationMs = 4_000_000L
+        )
+        assertEquals(3, chapters.size)
+        assertEquals(0L, chapters[0].startMs)
+        assertEquals("Intro", chapters[0].title)
+        assertEquals(75_000L, chapters[1].startMs)
+        assertEquals("Break & Run", chapters[1].title)
+        assertEquals(3_750_000L, chapters[2].startMs)
+        assertEquals("Final 8-Ball", chapters[2].title)
     }
 }
 

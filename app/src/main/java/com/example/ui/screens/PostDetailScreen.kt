@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -36,6 +39,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +58,7 @@ import com.example.ui.components.LumaAvatar
 import com.example.ui.components.PostCard
 import com.example.ui.components.PostMediaImage
 import com.example.util.MediaAssets
+import com.example.util.VideoChapterCodec
 
 @Composable
 fun PostDetailScreen(
@@ -141,6 +150,19 @@ fun PostDetailScreen(
 
         if (post != null) {
             val relatedRows = relatedPosts.filter { it.id != post.id }.take(12).chunked(2)
+            val chapters = remember(post.id, post.caption, post.videoDurationMs) {
+                if (post.isVideoPost) {
+                    VideoChapterCodec.parseChapters(
+                        caption = post.caption,
+                        maxDurationMs = if (post.videoDurationMs > 0L) post.videoDurationMs else Long.MAX_VALUE
+                    )
+                } else {
+                    emptyList()
+                }
+            }
+            var chapterSeekMs by remember(post.id) { mutableStateOf<Long?>(null) }
+            var chapterSeekNonce by remember(post.id) { mutableIntStateOf(0) }
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 24.dp)
@@ -152,6 +174,8 @@ fun PostDetailScreen(
                         isAdminViewActive = isAdminViewActive,
                         isPlaybackActive = true,
                         isDetailMode = true,
+                        externalSeekTargetMs = chapterSeekMs,
+                        externalSeekNonce = chapterSeekNonce,
                         onPostClick = {},
                         onHashtagClick = onHashtagClick,
                         onMentionClick = onMentionClick,
@@ -172,6 +196,79 @@ fun PostDetailScreen(
                             onBack()
                         }
                     )
+                }
+
+                if (chapters.isNotEmpty()) {
+                    item(key = "video_chapters_${post.id}") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.Schedule,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Video Chapters",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(chapters, key = { it.startMs }) { ch ->
+                                    val isSelected = chapterSeekMs == ch.startMs
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                chapterSeekMs = ch.startMs
+                                                chapterSeekNonce++
+                                            }
+                                            .testTag("video_chapter_${ch.startMs}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = ch.timestampLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = ch.title,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (relatedRows.isNotEmpty()) {

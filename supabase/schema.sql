@@ -408,7 +408,7 @@ CREATE TABLE IF NOT EXISTS public.wallets (
 
 CREATE TABLE IF NOT EXISTS public.credit_transactions (
   tx_id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
-  type text NOT NULL CHECK (type IN ('TOP_UP', 'GIFT', 'PERK_UNLOCK', 'POST_BOOST', 'OWNER_GRANT')),
+  type text NOT NULL CHECK (type IN ('TOP_UP', 'GIFT', 'PERK_UNLOCK', 'POST_BOOST', 'OWNER_GRANT', 'ARCADE_STAKE', 'ARCADE_WIN', 'ARCADE_FEE', 'ARCADE_REFUND')),
   sender_uid text NOT NULL,
   sender_username text NOT NULL,
   recipient_uid text NOT NULL,
@@ -519,16 +519,24 @@ CREATE TABLE IF NOT EXISTS public.game_rooms (
   id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
   code text NOT NULL UNIQUE CHECK (code ~ '^[0-9]{6}$'),
   game text NOT NULL CHECK (game IN ('LUDO', 'POOL')),
+  player1_uid text NOT NULL DEFAULT '',
   player1_name text NOT NULL DEFAULT 'Player 1',
+  player2_uid text NOT NULL DEFAULT '',
   player2_name text NOT NULL DEFAULT '',
   status text NOT NULL DEFAULT 'WAITING' CHECK (status IN ('WAITING', 'PLAYING', 'FINISHED')),
   state jsonb NOT NULL DEFAULT '{}'::jsonb,
   turn integer NOT NULL DEFAULT 1 CHECK (turn IN (1, 2)),
   winner text NOT NULL DEFAULT '',
+  winner_uid text NOT NULL DEFAULT '',
+  stake_credits bigint NOT NULL DEFAULT 0 CHECK (stake_credits >= 0),
+  admin_fee_credits bigint NOT NULL DEFAULT 0 CHECK (admin_fee_credits >= 0),
+  winner_payout_credits bigint NOT NULL DEFAULT 0 CHECK (winner_payout_credits >= 0),
+  settled boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_game_rooms_code ON public.game_rooms(code);
+CREATE INDEX IF NOT EXISTS idx_game_rooms_finished ON public.game_rooms(status, updated_at DESC);
 
 -- Attach updated_at triggers
 DO $$
@@ -1061,6 +1069,201 @@ BEGIN
   );
 
   RETURN jsonb_build_object('txId', v_tx_id, 'perkKey', p_perk_key, 'newBalance', v_balance - p_credits);
+END;
+$$;
+
+-- 4.5 Momi Arcade Stake Escrow, Refund & Automatic Admin Commission Settlement
+CREATE OR REPLACE FUNCTION public.arcade_escrow_stake(
+  p_room_code text,
+  p_player_uid text,
+  p_player_name text,
+  p_slot integer
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_room public.game_rooms%ROWTYPE;
+  v_wallet public.wallets%ROWTYPE;
+  v_tx_id text;
+BEGIN
+  SELECT * INTO v_room FROM public.game_rooms WHERE code = p_room_code FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Room % not found', p_room_code;
+  END IF;
+  IF v_room.stake_credits <= 0 THEN
+    RETURN jsonb_build_object('ok', true, 'stake', 0, 'newBalance', null);
+  END IF;
+
+  v_tx_id := 'arcade_stake_' || p_room_code || '_p' || p_slot::text;
+  IF EXISTS (SELECT 1 FROM public.credit_transactions WHERE tx_id = v_tx_id) THEN
+    SELECT * INTO v_wallet FROM public.wallets WHERE user_id = p_player_uid;
+    RETURN jsonb_build_object('ok', true, 'stake', v_room.stake_credits, 'newBalance', coalesce(v_wallet.balance, 0));
+  END IF;
+
+  SELECT * INTO v_wallet FROM public.wallets WHERE user_id = p_player_uid FOR UPDATE;
+  IF NOT FOUND OR v_wallet.total_purchased <= 0 THEN
+    RAISE EXCEPTION 'Credits must be bought in Wallet before entering staked matches.';
+  END IF;
+  IF v_wallet.balance < v_room.stake_credits THEN
+    RAISE EXCEPTION 'Insufficient bought credits. Need % credits.', v_room.stake_credits;
+  END IF;
+
+  UPDATE public.wallets
+  SET balance = balance - v_room.stake_credits,
+      total_spent = total_spent + v_room.stake_credits,
+      last_tx_id = v_tx_id,
+      updated_at = now()
+  WHERE user_id = p_player_uid;
+
+  INSERT INTO public.credit_transactions(
+    tx_id, type, sender_uid, sender_username, recipient_uid, recipient_username,
+    credits_amount, price_usd, payment_method, payment_ref, recipient_claimed, status
+  ) VALUES (
+    v_tx_id, 'ARCADE_STAKE', p_player_uid, left(coalesce(p_player_name, 'player'), 50),
+    'momi_arcade', 'momi_arcade', v_room.stake_credits, 0, 'WALLET_CREDITS', p_room_code, true, 'COMPLETED'
+  )
+  ON CONFLICT (tx_id) DO NOTHING;
+
+  RETURN jsonb_build_object('ok', true, 'stake', v_room.stake_credits, 'newBalance', v_wallet.balance - v_room.stake_credits);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.arcade_refund_waiting_room(
+  p_room_code text,
+  p_player_uid text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_room public.game_rooms%ROWTYPE;
+  v_refund_tx text;
+  v_new_balance bigint := 0;
+BEGIN
+  SELECT * INTO v_room FROM public.game_rooms WHERE code = p_room_code FOR UPDATE;
+  IF NOT FOUND THEN RETURN jsonb_build_object('ok', true, 'refunded', 0); END IF;
+  IF v_room.status <> 'WAITING' OR v_room.player2_name <> '' OR v_room.stake_credits <= 0 OR v_room.settled THEN
+    RETURN jsonb_build_object('ok', true, 'refunded', 0);
+  END IF;
+  IF v_room.player1_uid <> p_player_uid THEN RETURN jsonb_build_object('ok', false, 'refunded', 0); END IF;
+
+  v_refund_tx := 'arcade_refund_' || p_room_code || '_p1';
+  IF NOT EXISTS (SELECT 1 FROM public.credit_transactions WHERE tx_id = v_refund_tx) THEN
+    UPDATE public.wallets
+    SET balance = balance + v_room.stake_credits,
+        total_spent = greatest(0, total_spent - v_room.stake_credits),
+        last_tx_id = v_refund_tx,
+        updated_at = now()
+    WHERE user_id = p_player_uid
+    RETURNING balance INTO v_new_balance;
+
+    INSERT INTO public.credit_transactions(
+      tx_id, type, sender_uid, sender_username, recipient_uid, recipient_username,
+      credits_amount, price_usd, payment_method, payment_ref, recipient_claimed, status
+    ) VALUES (
+      v_refund_tx, 'ARCADE_REFUND', 'momi_arcade', 'momi_arcade',
+      p_player_uid, left(coalesce(v_room.player1_name, 'player'), 50),
+      v_room.stake_credits, 0, 'WALLET_CREDITS', p_room_code, true, 'COMPLETED'
+    )
+    ON CONFLICT (tx_id) DO NOTHING;
+  END IF;
+
+  UPDATE public.game_rooms SET status = 'FINISHED', settled = true, updated_at = now() WHERE code = p_room_code;
+  RETURN jsonb_build_object('ok', true, 'refunded', v_room.stake_credits, 'newBalance', v_new_balance);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.arcade_settle_match(
+  p_room_code text,
+  p_winner_slot integer
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_room public.game_rooms%ROWTYPE;
+  v_winner_uid text;
+  v_winner_name text;
+  v_admin_uid text;
+  v_total_pot bigint;
+  v_admin_fee bigint;
+  v_winner_payout bigint;
+  v_win_tx text;
+  v_fee_tx text;
+BEGIN
+  SELECT * INTO v_room FROM public.game_rooms WHERE code = p_room_code FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Room % not found', p_room_code; END IF;
+  IF v_room.settled THEN
+    RETURN jsonb_build_object('alreadySettled', true, 'winnerPayout', v_room.winner_payout_credits, 'adminFee', v_room.admin_fee_credits);
+  END IF;
+
+  v_winner_uid := CASE WHEN p_winner_slot = 1 THEN v_room.player1_uid ELSE v_room.player2_uid END;
+  v_winner_name := CASE WHEN p_winner_slot = 1 THEN v_room.player1_name ELSE v_room.player2_name END;
+
+  IF v_room.stake_credits <= 0 THEN
+    UPDATE public.game_rooms
+    SET status = 'FINISHED', winner = coalesce(v_winner_name, ''), winner_uid = coalesce(v_winner_uid, ''), settled = true, updated_at = now()
+    WHERE code = p_room_code;
+    RETURN jsonb_build_object('settled', true, 'winnerPayout', 0, 'adminFee', 0);
+  END IF;
+
+  v_total_pot := v_room.stake_credits * 2;
+  v_admin_fee := greatest(2, ceil(v_total_pot * 0.05)::bigint);
+  IF v_admin_fee >= v_total_pot THEN v_admin_fee := v_total_pot - 1; END IF;
+  v_winner_payout := v_total_pot - v_admin_fee;
+
+  SELECT user_id INTO v_admin_uid FROM public.profiles WHERE lower(email) = 'syali6511@gmail.com' LIMIT 1;
+  v_win_tx := 'arcade_win_' || p_room_code;
+  v_fee_tx := 'arcade_fee_' || p_room_code;
+
+  IF coalesce(v_winner_uid, '') <> '' AND NOT EXISTS (SELECT 1 FROM public.credit_transactions WHERE tx_id = v_win_tx) THEN
+    INSERT INTO public.wallets(user_id, balance, total_earned, last_tx_id)
+    VALUES (v_winner_uid, v_winner_payout, v_winner_payout, v_win_tx)
+    ON CONFLICT (user_id) DO UPDATE
+    SET balance = public.wallets.balance + v_winner_payout,
+        total_earned = public.wallets.total_earned + v_winner_payout,
+        last_tx_id = v_win_tx, updated_at = now();
+
+    INSERT INTO public.credit_transactions(
+      tx_id, type, sender_uid, sender_username, recipient_uid, recipient_username,
+      credits_amount, price_usd, payment_method, payment_ref, recipient_claimed, status
+    ) VALUES (
+      v_win_tx, 'ARCADE_WIN', 'momi_arcade', 'momi_arcade',
+      v_winner_uid, left(coalesce(v_winner_name, 'winner'), 50),
+      v_winner_payout, 0, 'WALLET_CREDITS', p_room_code, true, 'COMPLETED'
+    ) ON CONFLICT (tx_id) DO NOTHING;
+  END IF;
+
+  IF coalesce(v_admin_uid, '') <> '' AND v_admin_fee > 0 AND NOT EXISTS (SELECT 1 FROM public.credit_transactions WHERE tx_id = v_fee_tx) THEN
+    INSERT INTO public.wallets(user_id, balance, total_earned, last_tx_id)
+    VALUES (v_admin_uid, v_admin_fee, v_admin_fee, v_fee_tx)
+    ON CONFLICT (user_id) DO UPDATE
+    SET balance = public.wallets.balance + v_admin_fee,
+        total_earned = public.wallets.total_earned + v_admin_fee,
+        last_tx_id = v_fee_tx, updated_at = now();
+
+    INSERT INTO public.credit_transactions(
+      tx_id, type, sender_uid, sender_username, recipient_uid, recipient_username,
+      credits_amount, price_usd, payment_method, payment_ref, recipient_claimed, status
+    ) VALUES (
+      v_fee_tx, 'ARCADE_FEE', 'momi_arcade', 'momi_arcade',
+      v_admin_uid, 'momi_admin', v_admin_fee, 0, 'WALLET_CREDITS', p_room_code, true, 'COMPLETED'
+    ) ON CONFLICT (tx_id) DO NOTHING;
+  END IF;
+
+  UPDATE public.game_rooms
+  SET status = 'FINISHED', winner = coalesce(v_winner_name, ''), winner_uid = coalesce(v_winner_uid, ''),
+      admin_fee_credits = v_admin_fee, winner_payout_credits = v_winner_payout, settled = true, updated_at = now()
+  WHERE code = p_room_code;
+
+  RETURN jsonb_build_object('settled', true, 'winnerUid', coalesce(v_winner_uid, ''), 'winnerPayout', v_winner_payout, 'adminUid', coalesce(v_admin_uid, ''), 'adminFee', v_admin_fee);
 END;
 $$;
 

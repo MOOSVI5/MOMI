@@ -2,6 +2,9 @@ package com.example.data.supabase
 
 import com.example.BuildConfig
 import com.example.data.model.AdMonetizationConfig
+import com.example.data.model.ArcadeEconomy
+import com.example.data.model.ArcadeLeaderboardEntry
+import com.example.data.model.ArcadePotBreakdown
 import com.example.data.model.ChatMessage
 import com.example.data.model.Comment
 import com.example.data.model.ContentReport
@@ -2546,12 +2549,19 @@ class MomiSupabaseClient(
             id = id,
             code = code.ifBlank { id },
             game = GameType.fromDbKey(o.optString("game")),
+            player1Uid = o.optCleanString("player1_uid").orEmpty(),
             player1Name = o.optString("player1_name").ifBlank { "Player 1" },
+            player2Uid = o.optCleanString("player2_uid").orEmpty(),
             player2Name = o.optCleanString("player2_name").orEmpty(),
             status = o.optString("status").ifBlank { "WAITING" }.uppercase(Locale.US),
             stateMap = stateObj?.let { jsonObjectToMap(it) } ?: emptyMap(),
             turn = o.optInt("turn", 1).coerceIn(1, 2),
-            winner = o.optCleanString("winner").orEmpty()
+            winner = o.optCleanString("winner").orEmpty(),
+            winnerUid = o.optCleanString("winner_uid").orEmpty(),
+            stakeCredits = o.optLong("stake_credits", 0L).coerceAtLeast(0L),
+            adminFeeCredits = o.optLong("admin_fee_credits", 0L).coerceAtLeast(0L),
+            winnerPayoutCredits = o.optLong("winner_payout_credits", 0L).coerceAtLeast(0L),
+            settled = o.optBoolean("settled", false)
         )
     }
 
@@ -2585,6 +2595,152 @@ class MomiSupabaseClient(
         }
     }
 
+    suspend fun callRpcJson(
+        functionName: String,
+        params: Map<String, Any?>
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) {
+            return@withContext Result.failure(IllegalStateException("Supabase is not configured yet."))
+        }
+        require(functionName.matches(Regex("^[a-z0-9_]+$"))) { "Invalid RPC name" }
+        var token = ensureFreshAccessToken()
+        val payload = MomiSupabaseSchema.toJsonString(params)
+
+        fun buildReq(bearerToken: String?): Request {
+            val builder = Request.Builder()
+                .url("$baseUrl/rest/v1/rpc/$functionName")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            MomiSupabaseSchema.buildAuthHeaders(anonKey, bearerToken).forEach { (k, v) ->
+                builder.header(k, v)
+            }
+            return builder.build()
+        }
+
+        runCatching {
+            var code = 0
+            var body = ""
+            var ok = false
+            httpClient.newCall(buildReq(token)).execute().use { resp ->
+                code = resp.code
+                body = resp.body?.string().orEmpty()
+                ok = resp.isSuccessful
+            }
+            if (!ok && code == 401) {
+                token = ensureFreshAccessToken(forceRefresh = true)
+                httpClient.newCall(buildReq(token)).execute().use { retry ->
+                    code = retry.code
+                    body = retry.body?.string().orEmpty()
+                    ok = retry.isSuccessful
+                }
+            }
+            if (!ok) {
+                val msg = runCatching { JSONObject(body).optCleanString("message") }.getOrNull()
+                    ?: body.take(160).ifBlank { "RPC $functionName failed (HTTP $code)" }
+                val isMissingRpc = code == 404 || body.contains("PGRST202", ignoreCase = true)
+                if (isMissingRpc) {
+                    throw RpcMissingException(msg)
+                }
+                error(msg)
+            }
+            body
+        }
+    }
+
+    private class RpcMissingException(message: String) : IllegalStateException(message)
+
+    suspend fun fetchUserWallet(userUid: String): UserWallet? = withContext(Dispatchers.IO) {
+        val cleanUid = userUid.trim()
+        if (!isConfigured() || cleanUid.isBlank()) return@withContext null
+        val enc = URLEncoder.encode(cleanUid, "UTF-8")
+        val arr = fetchJsonArray("$baseUrl/rest/v1/wallets?select=*&user_id=eq.$enc&limit=1")
+        parseWallet(arr)
+    }
+
+    private suspend fun creditTxExists(txId: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured() || txId.isBlank()) return@withContext false
+        val enc = URLEncoder.encode(txId, "UTF-8")
+        val arr = fetchJsonArray("$baseUrl/rest/v1/credit_transactions?select=tx_id&tx_id=eq.$enc&limit=1")
+        arr.length() > 0
+    }
+
+    private suspend fun escrowStakeForRoom(
+        roomCode: String,
+        stakeCredits: Long,
+        playerUid: String,
+        playerName: String,
+        slot: Int
+    ): Result<Long?> = withContext(Dispatchers.IO) {
+        if (stakeCredits <= 0L) return@withContext Result.success(null)
+        if (playerUid.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Sign in to play staked online matches."))
+        }
+        val rpcRes = callRpcJson(
+            "arcade_escrow_stake",
+            mapOf(
+                "p_room_code" to roomCode,
+                "p_player_uid" to playerUid,
+                "p_player_name" to playerName,
+                "p_slot" to slot
+            )
+        )
+        if (rpcRes.isSuccess) {
+            val newBal = runCatching {
+                val obj = JSONObject(rpcRes.getOrNull().orEmpty())
+                if (obj.has("newBalance") && !obj.isNull("newBalance")) obj.optLong("newBalance") else null
+            }.getOrNull()
+            return@withContext Result.success(newBal)
+        }
+        val rpcErr = rpcRes.exceptionOrNull()
+        if (rpcErr !is RpcMissingException) {
+            return@withContext Result.failure(rpcErr ?: IllegalStateException("Could not escrow stake"))
+        }
+
+        // Fallback direct REST update when RPC function has not been run in SQL editor yet
+        val txId = "arcade_stake_${roomCode}_p$slot"
+        val wallet = fetchUserWallet(playerUid)
+        if (creditTxExists(txId)) {
+            return@withContext Result.success(wallet?.balance)
+        }
+        val validationError = ArcadeEconomy.validateBoughtCreditsForStake(wallet, stakeCredits)
+        if (validationError != null) {
+            return@withContext Result.failure(IllegalStateException(validationError))
+        }
+        val safeWallet = wallet!!
+        val nextBalance = (safeWallet.balance - stakeCredits).coerceAtLeast(0L)
+        val updatedWallet = safeWallet.copy(
+            balance = nextBalance,
+            totalSpent = safeWallet.totalSpent + stakeCredits,
+            lastTxId = txId
+        )
+        val stakeTx = CreditTransaction(
+            id = txId,
+            txId = txId,
+            type = CreditTransaction.TYPE_ARCADE_STAKE,
+            senderUid = playerUid,
+            senderUsername = playerName.ifBlank { "player" }.take(50),
+            recipientUid = "momi_arcade",
+            recipientUsername = "momi_arcade",
+            creditsAmount = stakeCredits,
+            paymentMethod = CreditTransaction.METHOD_WALLET_CREDITS,
+            paymentRef = roomCode,
+            recipientClaimed = true,
+            status = "COMPLETED",
+            createdAt = Timestamp.now()
+        )
+        upsertRows("wallets", listOf(MomiSupabaseSchema.toWalletRow(updatedWallet)), onConflict = "user_id")
+            .mapCatching {
+                upsertRows(
+                    "credit_transactions",
+                    listOf(MomiSupabaseSchema.toCreditTransactionRow(stakeTx)),
+                    onConflict = "tx_id",
+                    ignoreDuplicates = true
+                ).getOrThrow()
+                nextBalance
+            }
+    }
+
     suspend fun fetchGameRoomByCode(code: String): Result<GameRoom?> = withContext(Dispatchers.IO) {
         val cleanCode = code.trim()
         if (!isConfigured()) {
@@ -2607,45 +2763,97 @@ class MomiSupabaseClient(
     suspend fun createGameRoom(
         game: GameType,
         code: String,
+        player1Uid: String,
         player1Name: String,
+        stakeCredits: Long = 0L,
         initialState: Map<String, Any?>
     ): Result<GameRoom> = withContext(Dispatchers.IO) {
         val cleanCode = code.trim()
         val cleanP1 = player1Name.trim().ifBlank { "Player 1" }
+        val cleanStake = stakeCredits.coerceAtLeast(0L)
+        val breakdown = ArcadeEconomy.computePotBreakdown(cleanStake)
+
+        if (cleanStake > 0L) {
+            if (player1Uid.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("Sign in to host staked online rooms."))
+            }
+            val serverWallet = fetchUserWallet(player1Uid)
+            val err = ArcadeEconomy.validateBoughtCreditsForStake(serverWallet, cleanStake)
+            if (err != null) {
+                return@withContext Result.failure(IllegalStateException(err))
+            }
+        }
+
         val roomId = "room_${game.dbKey.lowercase(Locale.US)}_$cleanCode"
         val row = linkedMapOf<String, Any?>(
             "id" to roomId,
             "code" to cleanCode,
             "game" to game.dbKey,
+            "player1_uid" to player1Uid,
             "player1_name" to cleanP1,
+            "player2_uid" to "",
             "player2_name" to "",
             "status" to "WAITING",
             "state" to initialState,
             "turn" to 1,
-            "winner" to ""
+            "winner" to "",
+            "winner_uid" to "",
+            "stake_credits" to cleanStake,
+            "admin_fee_credits" to breakdown.adminFee,
+            "winner_payout_credits" to breakdown.winnerPayout,
+            "settled" to false
         )
-        upsertRows(
+        val upsertRes = upsertRows(
             table = "game_rooms",
             rows = listOf(row),
             onConflict = "code"
-        ).map {
+        )
+        if (upsertRes.isFailure) {
+            return@withContext Result.failure(upsertRes.exceptionOrNull() ?: IllegalStateException("Failed to create room"))
+        }
+
+        if (cleanStake > 0L) {
+            val escrowRes = escrowStakeForRoom(
+                roomCode = cleanCode,
+                stakeCredits = cleanStake,
+                playerUid = player1Uid,
+                playerName = cleanP1,
+                slot = 1
+            )
+            if (escrowRes.isFailure) {
+                // Roll back the room status if escrow failed
+                val enc = URLEncoder.encode(cleanCode, "UTF-8")
+                patchRows("game_rooms", "code=eq.$enc", mapOf("status" to "FINISHED", "settled" to true))
+                return@withContext Result.failure(escrowRes.exceptionOrNull() ?: IllegalStateException("Could not lock stake credits"))
+            }
+        }
+
+        Result.success(
             GameRoom(
                 id = roomId,
                 code = cleanCode,
                 game = game,
+                player1Uid = player1Uid,
                 player1Name = cleanP1,
+                player2Uid = "",
                 player2Name = "",
                 status = "WAITING",
                 stateMap = initialState,
                 turn = 1,
-                winner = ""
+                winner = "",
+                winnerUid = "",
+                stakeCredits = cleanStake,
+                adminFeeCredits = breakdown.adminFee,
+                winnerPayoutCredits = breakdown.winnerPayout,
+                settled = false
             )
-        }
+        )
     }
 
     suspend fun joinGameRoomByCode(
         code: String,
         expectedGame: GameType,
+        player2Uid: String,
         player2Name: String
     ): Result<GameRoom> = withContext(Dispatchers.IO) {
         val cleanCode = code.trim()
@@ -2658,19 +2866,48 @@ class MomiSupabaseClient(
             )
         }
         val cleanP2 = player2Name.trim().ifBlank { "Player 2" }
-        val isOpen = existing.player2Name.isBlank() || existing.player2Name.equals(cleanP2, ignoreCase = true)
+        val isOpen = existing.player2Name.isBlank() ||
+            (player2Uid.isNotBlank() && existing.player2Uid == player2Uid) ||
+            existing.player2Name.equals(cleanP2, ignoreCase = true)
         if (!isOpen && existing.status != "WAITING") {
             return@withContext Result.failure(
                 IllegalStateException("Room $cleanCode already has 2 players (${existing.player1Name} vs ${existing.player2Name}).")
             )
         }
+
+        val needsEscrow = existing.stakeCredits > 0L &&
+            (existing.player2Uid.isBlank() || existing.player2Uid != player2Uid)
+        if (needsEscrow) {
+            if (player2Uid.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("Sign in to join a ${existing.stakeCredits} cr staked room."))
+            }
+            val wallet = fetchUserWallet(player2Uid)
+            val err = ArcadeEconomy.validateBoughtCreditsForStake(wallet, existing.stakeCredits)
+            if (err != null) {
+                return@withContext Result.failure(IllegalStateException(err))
+            }
+            val escrowRes = escrowStakeForRoom(
+                roomCode = cleanCode,
+                stakeCredits = existing.stakeCredits,
+                playerUid = player2Uid,
+                playerName = cleanP2,
+                slot = 2
+            )
+            if (escrowRes.isFailure) {
+                return@withContext Result.failure(escrowRes.exceptionOrNull() ?: IllegalStateException("Could not lock entry stake"))
+            }
+        }
+
         val enc = URLEncoder.encode(cleanCode, "UTF-8")
         val nextStatus = if (existing.status == "FINISHED") "FINISHED" else "PLAYING"
+        val finalP2Uid = existing.player2Uid.ifBlank { player2Uid }
+        val finalP2Name = existing.player2Name.ifBlank { cleanP2 }
         val patchResult = patchRows(
             table = "game_rooms",
             filterQuery = "code=eq.$enc",
             fields = mapOf(
-                "player2_name" to (existing.player2Name.ifBlank { cleanP2 }),
+                "player2_uid" to finalP2Uid,
+                "player2_name" to finalP2Name,
                 "status" to nextStatus
             )
         )
@@ -2679,10 +2916,236 @@ class MomiSupabaseClient(
         }
         Result.success(
             existing.copy(
-                player2Name = existing.player2Name.ifBlank { cleanP2 },
+                player2Uid = finalP2Uid,
+                player2Name = finalP2Name,
                 status = nextStatus
             )
         )
+    }
+
+    suspend fun refundWaitingGameRoom(
+        code: String,
+        playerUid: String
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        val cleanCode = code.trim()
+        if (!isConfigured() || cleanCode.isBlank() || playerUid.isBlank()) {
+            return@withContext Result.success(0L)
+        }
+        val rpcRes = callRpcJson(
+            "arcade_refund_waiting_room",
+            mapOf("p_room_code" to cleanCode, "p_player_uid" to playerUid)
+        )
+        if (rpcRes.isSuccess) {
+            val refunded = runCatching { JSONObject(rpcRes.getOrNull().orEmpty()).optLong("refunded", 0L) }.getOrDefault(0L)
+            return@withContext Result.success(refunded)
+        }
+        val err = rpcRes.exceptionOrNull()
+        if (err !is RpcMissingException) {
+            return@withContext Result.failure(err ?: IllegalStateException("Refund failed"))
+        }
+
+        // Fallback if RPC hasn't been created in SQL yet
+        val room = fetchGameRoomByCode(cleanCode).getOrNull() ?: return@withContext Result.success(0L)
+        if (room.status != "WAITING" || room.player2Name.isNotBlank() || room.stakeCredits <= 0L || room.settled) {
+            return@withContext Result.success(0L)
+        }
+        if (room.player1Uid != playerUid) return@withContext Result.success(0L)
+
+        val refundTxId = "arcade_refund_${cleanCode}_p1"
+        if (!creditTxExists(refundTxId)) {
+            val wallet = fetchUserWallet(playerUid) ?: UserWallet(id = playerUid, userId = playerUid)
+            val updatedW = wallet.copy(
+                balance = wallet.balance + room.stakeCredits,
+                totalSpent = (wallet.totalSpent - room.stakeCredits).coerceAtLeast(0L),
+                lastTxId = refundTxId
+            )
+            val tx = CreditTransaction(
+                id = refundTxId,
+                txId = refundTxId,
+                type = CreditTransaction.TYPE_ARCADE_REFUND,
+                senderUid = "momi_arcade",
+                senderUsername = "momi_arcade",
+                recipientUid = playerUid,
+                recipientUsername = room.player1Name.take(50),
+                creditsAmount = room.stakeCredits,
+                paymentMethod = CreditTransaction.METHOD_WALLET_CREDITS,
+                paymentRef = cleanCode,
+                recipientClaimed = true,
+                status = "COMPLETED",
+                createdAt = Timestamp.now()
+            )
+            upsertRows("wallets", listOf(MomiSupabaseSchema.toWalletRow(updatedW)), onConflict = "user_id")
+            upsertRows("credit_transactions", listOf(MomiSupabaseSchema.toCreditTransactionRow(tx)), onConflict = "tx_id", ignoreDuplicates = true)
+        }
+        val enc = URLEncoder.encode(cleanCode, "UTF-8")
+        patchRows("game_rooms", "code=eq.$enc", mapOf("status" to "FINISHED", "settled" to true))
+        Result.success(room.stakeCredits)
+    }
+
+    suspend fun settleArcadeMatch(
+        code: String,
+        winnerSlot: Int
+    ): Result<ArcadePotBreakdown> = withContext(Dispatchers.IO) {
+        val cleanCode = code.trim()
+        if (!isConfigured() || cleanCode.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Room code required"))
+        }
+        val rpcRes = callRpcJson(
+            "arcade_settle_match",
+            mapOf("p_room_code" to cleanCode, "p_winner_slot" to winnerSlot.coerceIn(1, 2))
+        )
+        if (rpcRes.isSuccess) {
+            val obj = runCatching { JSONObject(rpcRes.getOrNull().orEmpty()) }.getOrNull()
+            val payout = obj?.optLong("winnerPayout", 0L) ?: 0L
+            val fee = obj?.optLong("adminFee", 0L) ?: 0L
+            return@withContext Result.success(
+                ArcadePotBreakdown(
+                    stakePerPlayer = (payout + fee) / 2L,
+                    totalPot = payout + fee,
+                    adminFee = fee,
+                    winnerPayout = payout
+                )
+            )
+        }
+        val err = rpcRes.exceptionOrNull()
+        if (err !is RpcMissingException) {
+            return@withContext Result.failure(err ?: IllegalStateException("Could not settle match"))
+        }
+
+        // Fallback idempotent settlement if SQL RPC hasn't been installed yet
+        val room = fetchGameRoomByCode(cleanCode).getOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Room not found"))
+        val breakdown = room.breakdown
+        if (room.settled) return@withContext Result.success(breakdown)
+
+        val winnerUid = if (winnerSlot == 1) room.player1Uid else room.player2Uid
+        val winnerName = if (winnerSlot == 1) room.player1Name else room.player2Name
+
+        if (room.stakeCredits > 0L) {
+            val winTxId = "arcade_win_$cleanCode"
+            if (winnerUid.isNotBlank() && !creditTxExists(winTxId)) {
+                val w = fetchUserWallet(winnerUid) ?: UserWallet(id = winnerUid, userId = winnerUid)
+                val updatedWinnerW = w.copy(
+                    balance = w.balance + breakdown.winnerPayout,
+                    totalEarned = w.totalEarned + breakdown.winnerPayout,
+                    lastTxId = winTxId
+                )
+                val winTx = CreditTransaction(
+                    id = winTxId,
+                    txId = winTxId,
+                    type = CreditTransaction.TYPE_ARCADE_WIN,
+                    senderUid = "momi_arcade",
+                    senderUsername = "momi_arcade",
+                    recipientUid = winnerUid,
+                    recipientUsername = winnerName.take(50),
+                    creditsAmount = breakdown.winnerPayout,
+                    paymentMethod = CreditTransaction.METHOD_WALLET_CREDITS,
+                    paymentRef = cleanCode,
+                    recipientClaimed = true,
+                    status = "COMPLETED",
+                    createdAt = Timestamp.now()
+                )
+                upsertRows("wallets", listOf(MomiSupabaseSchema.toWalletRow(updatedWinnerW)), onConflict = "user_id")
+                upsertRows("credit_transactions", listOf(MomiSupabaseSchema.toCreditTransactionRow(winTx)), onConflict = "tx_id", ignoreDuplicates = true)
+            }
+
+            val adminProfile = fetchProfileByEmail(ArcadeEconomy.ADMIN_EMAIL)
+            val adminUid = adminProfile?.userId.orEmpty()
+            val feeTxId = "arcade_fee_$cleanCode"
+            if (adminUid.isNotBlank() && breakdown.adminFee > 0L && !creditTxExists(feeTxId)) {
+                val aw = fetchUserWallet(adminUid) ?: UserWallet(id = adminUid, userId = adminUid)
+                val updatedAdminW = aw.copy(
+                    balance = aw.balance + breakdown.adminFee,
+                    totalEarned = aw.totalEarned + breakdown.adminFee,
+                    lastTxId = feeTxId
+                )
+                val feeTx = CreditTransaction(
+                    id = feeTxId,
+                    txId = feeTxId,
+                    type = CreditTransaction.TYPE_ARCADE_FEE,
+                    senderUid = "momi_arcade",
+                    senderUsername = "momi_arcade",
+                    recipientUid = adminUid,
+                    recipientUsername = "momi_admin",
+                    creditsAmount = breakdown.adminFee,
+                    paymentMethod = CreditTransaction.METHOD_WALLET_CREDITS,
+                    paymentRef = cleanCode,
+                    recipientClaimed = true,
+                    status = "COMPLETED",
+                    createdAt = Timestamp.now()
+                )
+                upsertRows("wallets", listOf(MomiSupabaseSchema.toWalletRow(updatedAdminW)), onConflict = "user_id")
+                upsertRows("credit_transactions", listOf(MomiSupabaseSchema.toCreditTransactionRow(feeTx)), onConflict = "tx_id", ignoreDuplicates = true)
+            }
+        }
+
+        val enc = URLEncoder.encode(cleanCode, "UTF-8")
+        patchRows(
+            table = "game_rooms",
+            filterQuery = "code=eq.$enc",
+            fields = mapOf(
+                "status" to "FINISHED",
+                "winner" to winnerName,
+                "winner_uid" to winnerUid,
+                "admin_fee_credits" to breakdown.adminFee,
+                "winner_payout_credits" to breakdown.winnerPayout,
+                "settled" to true
+            )
+        )
+        Result.success(breakdown)
+    }
+
+    suspend fun fetchArcadeLeaderboard(limit: Int = 12): Result<List<ArcadeLeaderboardEntry>> =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured()) return@withContext Result.success(emptyList())
+            runCatching {
+                val arr = fetchJsonArray(
+                    "$baseUrl/rest/v1/game_rooms?select=winner,winner_uid,winner_payout_credits,status&status=eq.FINISHED&order=updated_at.desc&limit=200"
+                )
+                data class Acc(var name: String, var wins: Int, var credits: Long)
+                val byPlayer = linkedMapOf<String, Acc>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val winnerName = o.optCleanString("winner").orEmpty()
+                    if (winnerName.isBlank()) continue
+                    val winnerUid = o.optCleanString("winner_uid").orEmpty()
+                    val payout = o.optLong("winner_payout_credits", 0L).coerceAtLeast(0L)
+                    val key = winnerUid.ifBlank { winnerName.lowercase(Locale.US) }
+                    val existing = byPlayer[key]
+                    if (existing == null) {
+                        byPlayer[key] = Acc(name = winnerName, wins = 1, credits = payout)
+                    } else {
+                        existing.wins += 1
+                        existing.credits += payout
+                    }
+                }
+                byPlayer.entries
+                    .map { (k, acc) ->
+                        ArcadeLeaderboardEntry(
+                            playerKey = k,
+                            playerName = acc.name,
+                            wins = acc.wins,
+                            creditsWon = acc.credits
+                        )
+                    }
+                    .sortedWith(compareByDescending<ArcadeLeaderboardEntry> { it.wins }.thenByDescending { it.creditsWon })
+                    .take(limit.coerceIn(1, 50))
+            }
+        }
+
+    suspend fun fetchAdminArcadeFeesTotal(): Result<Long> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) return@withContext Result.success(0L)
+        runCatching {
+            val arr = fetchJsonArray(
+                "$baseUrl/rest/v1/credit_transactions?select=credits_amount&type=eq.ARCADE_FEE&limit=250"
+            )
+            var sum = 0L
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                sum += o.optLong("credits_amount", 0L).coerceAtLeast(0L)
+            }
+            sum
+        }
     }
 
     suspend fun updateGameRoomState(
@@ -2690,22 +3153,27 @@ class MomiSupabaseClient(
         status: String,
         stateMap: Map<String, Any?>,
         turn: Int,
-        winner: String
+        winner: String,
+        winnerUid: String = ""
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val cleanCode = code.trim()
         if (cleanCode.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Room code is required."))
         }
         val enc = URLEncoder.encode(cleanCode, "UTF-8")
+        val fields = linkedMapOf<String, Any?>(
+            "status" to status,
+            "state" to stateMap,
+            "turn" to turn.coerceIn(1, 2),
+            "winner" to winner
+        )
+        if (winnerUid.isNotBlank()) {
+            fields["winner_uid"] = winnerUid
+        }
         patchRows(
             table = "game_rooms",
             filterQuery = "code=eq.$enc",
-            fields = mapOf(
-                "status" to status,
-                "state" to stateMap,
-                "turn" to turn.coerceIn(1, 2),
-                "winner" to winner
-            )
+            fields = fields
         )
     }
 

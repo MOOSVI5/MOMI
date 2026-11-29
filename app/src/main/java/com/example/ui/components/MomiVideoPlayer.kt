@@ -73,6 +73,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
+import com.example.ui.theme.AppearancePrefs
 import com.example.util.MediaAssets
 import com.example.util.StudioMusicCatalog
 import kotlinx.coroutines.Dispatchers
@@ -206,6 +207,9 @@ fun MomiVideoPlayer(
     muteButtonPadding: PaddingValues = PaddingValues(12.dp),
     contentScale: ContentScale = ContentScale.Fit,
     overrideVideoUri: Uri? = null,
+    enableResume: Boolean = true,
+    externalSeekTargetMs: Long? = null,
+    externalSeekNonce: Int = 0,
     onDoubleTap: (() -> Unit)? = null,
     onRequestPlay: (() -> Unit)? = null
 ) {
@@ -289,6 +293,14 @@ fun MomiVideoPlayer(
     val isMuted = externalMuted ?: internalMuted
     var userPaused by remember(mediaId) { mutableStateOf(false) }
     var showTapPlayIndicator by remember { mutableStateOf(false) }
+    var resumedAtLabel by remember(mediaId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(resumedAtLabel) {
+        if (resumedAtLabel != null) {
+            delay(2600L)
+            resumedAtLabel = null
+        }
+    }
 
     LaunchedEffect(isPlaying) {
         if (isPlaying) {
@@ -492,6 +504,36 @@ fun MomiVideoPlayer(
                 musicPlayer?.volume = if (isMuted) 0f else 1f
             }
 
+            var didApplyInitialResume by remember(exoPlayer) { mutableStateOf(false) }
+
+            LaunchedEffect(exoPlayer, externalSeekNonce) {
+                val targetMs = externalSeekTargetMs
+                if (externalSeekNonce > 0 && targetMs != null && targetMs >= 0L) {
+                    exoPlayer.seekTo(targetMs)
+                    userPaused = false
+                    exoPlayer.playWhenReady = true
+                    exoPlayer.play()
+                    musicPlayer?.let { mp ->
+                        mp.seekTo(targetMs % (mp.duration.takeIf { it > 0L } ?: Long.MAX_VALUE))
+                        mp.playWhenReady = true
+                        mp.play()
+                    }
+                }
+            }
+
+            LaunchedEffect(exoPlayer, isPlaying, userPaused, enableResume, videoDurationMs) {
+                val supportsResume = enableResume && videoDurationMs >= 60_000L
+                if (!supportsResume) return@LaunchedEffect
+                while (isPlaying && !userPaused) {
+                    delay(2_000L)
+                    val pos = exoPlayer.currentPosition
+                    val dur = exoPlayer.duration.takeIf { it > 0L } ?: videoDurationMs
+                    if (pos > 2_000L && dur > 60_000L && pos < dur - 2_000L) {
+                        AppearancePrefs.saveVideoResumePosition(context, mediaId, pos)
+                    }
+                }
+            }
+
             DisposableEffect(lifecycleOwner, exoPlayer, musicPlayer) {
                 val playerListener = object : Player.Listener {
                     override fun onRenderedFirstFrame() {
@@ -505,6 +547,15 @@ fun MomiVideoPlayer(
                             Player.STATE_READY -> {
                                 playbackFailed = false
                                 isBuffering = false
+                                val effectiveDuration = exoPlayer.duration.takeIf { it > 0L } ?: videoDurationMs
+                                if (!didApplyInitialResume && enableResume && effectiveDuration >= 60_000L) {
+                                    didApplyInitialResume = true
+                                    val savedPos = AppearancePrefs.loadVideoResumePosition(context, mediaId)
+                                    if (savedPos in 3_000L until (effectiveDuration - 2_000L)) {
+                                        exoPlayer.seekTo(savedPos)
+                                        resumedAtLabel = "Resumed ${MediaAssets.formatDuration(savedPos)}"
+                                    }
+                                }
                                 if (currentIsPlaying && exoPlayer.videoSize.width > 0) {
                                     firstFrameRendered = true
                                 }
@@ -516,6 +567,9 @@ fun MomiVideoPlayer(
                             }
                             Player.STATE_ENDED -> {
                                 isBuffering = false
+                                if (enableResume && videoDurationMs >= 60_000L) {
+                                    AppearancePrefs.saveVideoResumePosition(context, mediaId, 0L)
+                                }
                                 exoPlayer.seekTo(0L)
                                 val shouldPlay = currentIsPlaying && !currentUserPaused
                                 exoPlayer.playWhenReady = shouldPlay
@@ -536,6 +590,10 @@ fun MomiVideoPlayer(
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
                         Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                            val dur = exoPlayer.duration.takeIf { it > 0L } ?: videoDurationMs
+                            if (enableResume && dur >= 60_000L && exoPlayer.currentPosition > 2_000L) {
+                                AppearancePrefs.saveVideoResumePosition(context, mediaId, exoPlayer.currentPosition)
+                            }
                             exoPlayer.pause()
                             musicPlayer?.pause()
                         }
@@ -566,6 +624,10 @@ fun MomiVideoPlayer(
                 lifecycleOwner.lifecycle.addObserver(observer)
 
                 onDispose {
+                    val dur = exoPlayer.duration.takeIf { it > 0L } ?: videoDurationMs
+                    if (enableResume && dur >= 60_000L && exoPlayer.currentPosition > 2_000L) {
+                        AppearancePrefs.saveVideoResumePosition(context, mediaId, exoPlayer.currentPosition)
+                    }
                     lifecycleOwner.lifecycle.removeObserver(observer)
                     exoPlayer.removeListener(playerListener)
                     exoPlayer.release()
@@ -705,25 +767,47 @@ fun MomiVideoPlayer(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(10.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black.copy(alpha = 0.58f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Videocam,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp)
-                )
-                if (videoDurationMs > 0L) {
-                    Spacer(modifier = Modifier.width(4.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.58f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Videocam,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    if (videoDurationMs > 0L) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = MediaAssets.formatDuration(videoDurationMs),
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = !resumedAtLabel.isNullOrBlank(),
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
                     Text(
-                        text = MediaAssets.formatDuration(videoDurationMs),
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = resumedAtLabel.orEmpty(),
+                        color = Color(0xFFFFE082),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = 0.70f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }

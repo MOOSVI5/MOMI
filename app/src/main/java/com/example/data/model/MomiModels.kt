@@ -416,6 +416,10 @@ data class CreditTransaction(
         const val TYPE_PERK_UNLOCK = "PERK_UNLOCK"
         const val TYPE_POST_BOOST = "POST_BOOST"
         const val TYPE_OWNER_GRANT = "OWNER_GRANT"
+        const val TYPE_ARCADE_STAKE = "ARCADE_STAKE"
+        const val TYPE_ARCADE_WIN = "ARCADE_WIN"
+        const val TYPE_ARCADE_FEE = "ARCADE_FEE"
+        const val TYPE_ARCADE_REFUND = "ARCADE_REFUND"
 
         const val METHOD_GOOGLE_PLAY = "GOOGLE_PLAY"
         const val METHOD_DEBUG_SANDBOX = "DEBUG_SANDBOX"

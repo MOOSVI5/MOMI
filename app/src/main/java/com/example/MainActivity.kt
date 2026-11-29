@@ -423,6 +423,9 @@ private fun LumaApp(
     val creditTransactions by viewModel.creditTransactions.collectAsStateWithLifecycle()
     val monetizationConfig by viewModel.monetizationConfig.collectAsStateWithLifecycle()
     val isProcessingWalletAction by viewModel.isProcessingWalletAction.collectAsStateWithLifecycle()
+    val arcadeLeaderboard by viewModel.arcadeLeaderboard.collectAsStateWithLifecycle()
+    val adminArcadeFeeTotal by viewModel.adminArcadeFeeTotal.collectAsStateWithLifecycle()
+    val pendingAutoJoin by viewModel.pendingRoomCodeToAutoJoin.collectAsStateWithLifecycle()
     val pages by viewModel.pages.collectAsStateWithLifecycle()
     val groups by viewModel.groups.collectAsStateWithLifecycle()
     val showcaseAccounts by viewModel.showcaseAccounts.collectAsStateWithLifecycle()
@@ -1527,6 +1530,12 @@ private fun LumaApp(
                                 onSendPhoto = { thread, path -> viewModel.sendPhotoMessage(thread, path) },
                                 onSendVideo = { thread, path, dur -> viewModel.sendVideoMessage(context, thread, path, dur) },
                                 onSendAudio = { thread, path, dur -> viewModel.sendVoiceMessage(context, thread, path, dur) },
+                                onJoinArcadeInvite = { game, code ->
+                                    viewModel.requestAutoJoinGameRoom(game, code)
+                                    navController.navigate(
+                                        if (game == GameType.LUDO) LumaRoutes.LUDO_GAME else LumaRoutes.POOL_GAME
+                                    )
+                                },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -1693,11 +1702,19 @@ private fun LumaApp(
                         }
 
                         composable(LumaRoutes.GAMES) {
+                            LaunchedEffect(Unit) {
+                                viewModel.refreshArcadeLeaderboard()
+                            }
                             GamesHomeScreen(
                                 playerName = profile?.displayName?.ifBlank { profile?.username } ?: "Challenger",
                                 isSupabaseConfigured = viewModel.isSupabaseConfigured,
                                 onPlayLudo = { navController.navigate(LumaRoutes.LUDO_GAME) },
-                                onPlayPool = { navController.navigate(LumaRoutes.POOL_GAME) }
+                                onPlayPool = { navController.navigate(LumaRoutes.POOL_GAME) },
+                                wallet = wallet,
+                                leaderboard = arcadeLeaderboard,
+                                isAdminAccount = viewModel.isOwnerAccount,
+                                adminArcadeFeeTotal = adminArcadeFeeTotal,
+                                onOpenWallet = { navController.navigate(LumaRoutes.WALLET) }
                             )
                         }
 
@@ -1706,6 +1723,9 @@ private fun LumaApp(
                             val realtimeStatus by viewModel.gameRealtimeStatus.collectAsStateWithLifecycle()
                             val isRoomBusy by viewModel.isGameRoomBusy.collectAsStateWithLifecycle()
                             val roomError by viewModel.gameRoomError.collectAsStateWithLifecycle()
+                            val inviteCreators = remember(allCreators, viewModel.currentUserId) {
+                                allCreators.filter { it.userId != viewModel.currentUserId }
+                            }
 
                             LudoGameScreen(
                                 playerName = profile?.displayName?.ifBlank { profile?.username } ?: "Player 1",
@@ -1713,8 +1733,8 @@ private fun LumaApp(
                                 realtimeStatus = realtimeStatus,
                                 isRoomBusy = isRoomBusy,
                                 roomError = roomError,
-                                onCreateOnlineRoom = { initialState ->
-                                    viewModel.createOnlineGameRoom(GameType.LUDO, initialState)
+                                onCreateOnlineRoom = { initialState, stakeCredits ->
+                                    viewModel.createOnlineGameRoom(GameType.LUDO, initialState, stakeCredits)
                                 },
                                 onJoinOnlineRoom = { code ->
                                     viewModel.joinOnlineGameRoom(code, GameType.LUDO)
@@ -1724,7 +1744,15 @@ private fun LumaApp(
                                 },
                                 onLeaveOnlineRoom = viewModel::leaveOnlineGameRoom,
                                 onDismissRoomError = viewModel::clearGameRoomError,
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                wallet = wallet,
+                                inviteCreators = inviteCreators,
+                                initialAutoJoinCode = pendingAutoJoin?.takeIf { it.first == GameType.LUDO }?.second,
+                                onAutoJoinConsumed = { viewModel.consumeAutoJoinGameRoom() },
+                                onOpenWallet = { navController.navigate(LumaRoutes.WALLET) },
+                                onInviteCreator = { creator, code, stake ->
+                                    viewModel.sendArcadeInviteToCreator(creator, GameType.LUDO, code, stake)
+                                }
                             )
                         }
 
@@ -1733,6 +1761,9 @@ private fun LumaApp(
                             val realtimeStatus by viewModel.gameRealtimeStatus.collectAsStateWithLifecycle()
                             val isRoomBusy by viewModel.isGameRoomBusy.collectAsStateWithLifecycle()
                             val roomError by viewModel.gameRoomError.collectAsStateWithLifecycle()
+                            val inviteCreators = remember(allCreators, viewModel.currentUserId) {
+                                allCreators.filter { it.userId != viewModel.currentUserId }
+                            }
 
                             PoolGameScreen(
                                 playerName = profile?.displayName?.ifBlank { profile?.username } ?: "Player 1",
@@ -1740,8 +1771,8 @@ private fun LumaApp(
                                 realtimeStatus = realtimeStatus,
                                 isRoomBusy = isRoomBusy,
                                 roomError = roomError,
-                                onCreateOnlineRoom = { initialState ->
-                                    viewModel.createOnlineGameRoom(GameType.POOL, initialState)
+                                onCreateOnlineRoom = { initialState, stakeCredits ->
+                                    viewModel.createOnlineGameRoom(GameType.POOL, initialState, stakeCredits)
                                 },
                                 onJoinOnlineRoom = { code ->
                                     viewModel.joinOnlineGameRoom(code, GameType.POOL)
@@ -1751,7 +1782,15 @@ private fun LumaApp(
                                 },
                                 onLeaveOnlineRoom = viewModel::leaveOnlineGameRoom,
                                 onDismissRoomError = viewModel::clearGameRoomError,
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                wallet = wallet,
+                                inviteCreators = inviteCreators,
+                                initialAutoJoinCode = pendingAutoJoin?.takeIf { it.first == GameType.POOL }?.second,
+                                onAutoJoinConsumed = { viewModel.consumeAutoJoinGameRoom() },
+                                onOpenWallet = { navController.navigate(LumaRoutes.WALLET) },
+                                onInviteCreator = { creator, code, stake ->
+                                    viewModel.sendArcadeInviteToCreator(creator, GameType.POOL, code, stake)
+                                }
                             )
                         }
                     }

@@ -11,6 +11,9 @@ import com.example.ai.GoogleAiStatus
 import com.example.ai.MomiAiAssistantRepository
 import com.example.data.model.AccountPerkItem
 import com.example.data.model.AdMonetizationConfig
+import com.example.data.model.ArcadeEconomy
+import com.example.data.model.ArcadeInviteCodec
+import com.example.data.model.ArcadeLeaderboardEntry
 import com.example.data.model.ChatMessage
 import com.example.data.model.Comment
 import com.example.data.model.ContentReport
@@ -249,6 +252,17 @@ class MomiViewModel(
     private val _isGameRoomBusy = MutableStateFlow(false)
     val isGameRoomBusy: StateFlow<Boolean> = _isGameRoomBusy.asStateFlow()
 
+    private val _arcadeLeaderboard = MutableStateFlow<List<ArcadeLeaderboardEntry>>(emptyList())
+    val arcadeLeaderboard: StateFlow<List<ArcadeLeaderboardEntry>> = _arcadeLeaderboard.asStateFlow()
+
+    private val _adminArcadeFeeTotal = MutableStateFlow(0L)
+    val adminArcadeFeeTotal: StateFlow<Long> = _adminArcadeFeeTotal.asStateFlow()
+
+    private val _pendingRoomCodeToAutoJoin = MutableStateFlow<Pair<GameType, String>?>(null)
+    val pendingRoomCodeToAutoJoin: StateFlow<Pair<GameType, String>?> = _pendingRoomCodeToAutoJoin.asStateFlow()
+
+    private val settledArcadeCodes = mutableSetOf<String>()
+
     val gameRealtimeStatus: StateFlow<SupabaseRealtimeStatus> = realtimeClient.connectionState
 
     // Optimistic UI overlays + 12s pending mutation protection so background sync NEVER reverts recent edits
@@ -280,6 +294,7 @@ class MomiViewModel(
 
                 launch {
                     refreshFromSupabase(forceEnsureProfile = true)
+                    refreshArcadeLeaderboard()
                 }
 
                 launch {
@@ -410,7 +425,15 @@ class MomiViewModel(
         }
         val parsed = event.recordJson?.let { supabaseClient.parseGameRoomRecord(it) }
         if (parsed != null && parsed.code == activeCode) {
+            val prevStatus = _activeGameRoom.value?.status
+            val prevSettled = _activeGameRoom.value?.settled ?: false
             _activeGameRoom.value = parsed
+            if (parsed.status == "FINISHED" && (prevStatus != "FINISHED" || (!prevSettled && parsed.settled))) {
+                viewModelScope.launch {
+                    supabaseClient.fetchUserWallet(currentUserId)?.let { supaWallet.value = it }
+                    refreshArcadeLeaderboard()
+                }
+            }
         } else {
             val fallbackCode = event.recordFields["code"]
             if (fallbackCode == activeCode) {
@@ -464,13 +487,61 @@ class MomiViewModel(
         _gameRoomError.value = null
     }
 
+    fun requestAutoJoinGameRoom(game: GameType, roomCode: String) {
+        _pendingRoomCodeToAutoJoin.value = game to roomCode.trim()
+    }
+
+    fun consumeAutoJoinGameRoom(): Pair<GameType, String>? {
+        val pending = _pendingRoomCodeToAutoJoin.value
+        _pendingRoomCodeToAutoJoin.value = null
+        return pending
+    }
+
+    fun refreshArcadeLeaderboard() {
+        if (!supabaseClient.isConfigured()) return
+        viewModelScope.launch {
+            supabaseClient.fetchArcadeLeaderboard(12).onSuccess { list ->
+                _arcadeLeaderboard.value = list
+            }
+            if (isOwnerAccount) {
+                supabaseClient.fetchAdminArcadeFeesTotal().onSuccess { total ->
+                    _adminArcadeFeeTotal.value = total
+                }
+            }
+        }
+    }
+
+    fun sendArcadeInviteToCreator(
+        targetCreator: UserProfile,
+        game: GameType,
+        roomCode: String,
+        stakeCredits: Long
+    ) {
+        val cleanCode = roomCode.trim()
+        if (cleanCode.length != 6) return
+        val inviteText = ArcadeInviteCodec.encodeInviteMessage(game, cleanCode, stakeCredits)
+        startDirectChat(targetCreator) { thread ->
+            sendMessage(thread, inviteText)
+            _statusNotice.value = "Sent ${game.displayName} invite (#$cleanCode) to @${targetCreator.username}!"
+        }
+    }
+
     fun createOnlineGameRoom(
         game: GameType,
-        initialState: Map<String, Any?>
+        initialState: Map<String, Any?>,
+        stakeCredits: Long = 0L
     ) {
         if (!supabaseClient.isConfigured()) {
             _gameRoomError.value = "Supabase online sync requires SUPABASE_URL & SUPABASE_ANON_KEY. Same Device & vs Computer work offline!"
             return
+        }
+        val cleanStake = stakeCredits.coerceAtLeast(0L)
+        if (cleanStake > 0L) {
+            val localErr = ArcadeEconomy.validateBoughtCreditsForStake(supaWallet.value, cleanStake)
+            if (localErr != null) {
+                _gameRoomError.value = localErr
+                return
+            }
         }
         if (_isGameRoomBusy.value) return
         viewModelScope.launch {
@@ -481,12 +552,22 @@ class MomiViewModel(
             val result = supabaseClient.createGameRoom(
                 game = game,
                 code = code,
+                player1Uid = currentUserId,
                 player1Name = p1Name,
+                stakeCredits = cleanStake,
                 initialState = initialState
             )
             result.onSuccess { created ->
+                settledArcadeCodes.remove(created.code)
                 _activeGameRoom.value = created
                 ensureGameRealtimeAndPolling(created.code)
+                if (cleanStake > 0L) {
+                    supabaseClient.fetchUserWallet(currentUserId)?.let { supaWallet.value = it }
+                    refreshFromSupabase(forceEnsureProfile = false)
+                    _statusNotice.value = "Room #${created.code} live ($cleanStake cr stake locked)!"
+                } else {
+                    _statusNotice.value = "Free Room #${created.code} created!"
+                }
             }.onFailure { err ->
                 _gameRoomError.value = err.localizedMessage
                     ?: "Could not create room. Run the game_rooms SQL in Supabase."
@@ -516,11 +597,17 @@ class MomiViewModel(
             val result = supabaseClient.joinGameRoomByCode(
                 code = cleanCode,
                 expectedGame = expectedGame,
+                player2Uid = currentUserId,
                 player2Name = p2Name
             )
             result.onSuccess { joined ->
                 _activeGameRoom.value = joined
                 ensureGameRealtimeAndPolling(joined.code)
+                if (joined.stakeCredits > 0L) {
+                    supabaseClient.fetchUserWallet(currentUserId)?.let { supaWallet.value = it }
+                    refreshFromSupabase(forceEnsureProfile = false)
+                    _statusNotice.value = "Joined #${joined.code} (${joined.stakeCredits} cr stake locked)!"
+                }
             }.onFailure { err ->
                 _gameRoomError.value = err.localizedMessage ?: "Failed to join room $cleanCode."
             }
@@ -537,12 +624,21 @@ class MomiViewModel(
     ) {
         if (!supabaseClient.isConfigured()) return
         val current = _activeGameRoom.value
+        val rawWinnerSlot = (stateMap["winner"] as? Number)?.toInt()
+            ?: stateMap["winner"]?.toString()?.toIntOrNull()
+            ?: 0
+        val resolvedWinnerUid = when (rawWinnerSlot) {
+            1 -> current?.player1Uid.orEmpty()
+            2 -> current?.player2Uid.orEmpty()
+            else -> ""
+        }
         if (current != null && current.code == code) {
             _activeGameRoom.value = current.copy(
                 status = status,
                 stateMap = stateMap,
                 turn = turn.coerceIn(1, 2),
-                winner = winner
+                winner = winner,
+                winnerUid = resolvedWinnerUid
             )
         }
         viewModelScope.launch {
@@ -551,19 +647,64 @@ class MomiViewModel(
                 status = status,
                 stateMap = stateMap,
                 turn = turn,
-                winner = winner
+                winner = winner,
+                winnerUid = resolvedWinnerUid
             ).onFailure { err ->
                 _gameRoomError.value = "Sync warning: ${err.localizedMessage ?: "retrying"}"
+            }
+
+            if (status == "FINISHED" && rawWinnerSlot in 1..2 && settledArcadeCodes.add(code)) {
+                supabaseClient.settleArcadeMatch(code, rawWinnerSlot).onSuccess { breakdown ->
+                    val latest = _activeGameRoom.value
+                    if (latest != null && latest.code == code) {
+                        _activeGameRoom.value = latest.copy(
+                            status = "FINISHED",
+                            winner = winner,
+                            winnerUid = resolvedWinnerUid,
+                            adminFeeCredits = breakdown.adminFee,
+                            winnerPayoutCredits = breakdown.winnerPayout,
+                            settled = true
+                        )
+                    }
+                    if (breakdown.winnerPayout > 0L) {
+                        _statusNotice.value =
+                            "$winner won +${breakdown.winnerPayout} cr (${breakdown.adminFee} cr Admin fee transferred)!"
+                    }
+                    supabaseClient.fetchUserWallet(currentUserId)?.let { supaWallet.value = it }
+                    refreshArcadeLeaderboard()
+                    refreshFromSupabase(forceEnsureProfile = false)
+                }.onFailure {
+                    settledArcadeCodes.remove(code)
+                }
             }
         }
     }
 
     fun leaveOnlineGameRoom() {
+        val room = _activeGameRoom.value
         gameRoomPollJob?.cancel()
         gameRoomPollJob = null
         _activeGameRoom.value = null
         _gameRoomError.value = null
         _isGameRoomBusy.value = false
+
+        if (room != null &&
+            room.isStaked &&
+            room.status == "WAITING" &&
+            room.player2Name.isBlank() &&
+            room.player1Uid == currentUserId &&
+            supabaseClient.isConfigured()
+        ) {
+            viewModelScope.launch {
+                supabaseClient.refundWaitingGameRoom(room.code, currentUserId).onSuccess { refunded ->
+                    if (refunded > 0L) {
+                        supabaseClient.fetchUserWallet(currentUserId)?.let { supaWallet.value = it }
+                        refreshFromSupabase(forceEnsureProfile = false)
+                        _statusNotice.value = "Refunded +$refunded cr from closed Room #${room.code}."
+                    }
+                }
+            }
+        }
     }
 
     private fun applyRealtimeStoryEvent(event: SupabaseRealtimeEvent) {

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +25,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsBaseball
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
@@ -45,8 +49,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.ArcadeEconomy
+import com.example.data.model.ArcadeLeaderboardEntry
+import com.example.data.model.UserWallet
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -55,6 +63,11 @@ fun GamesHomeScreen(
     isSupabaseConfigured: Boolean,
     onPlayLudo: () -> Unit,
     onPlayPool: () -> Unit,
+    wallet: UserWallet? = null,
+    leaderboard: List<ArcadeLeaderboardEntry> = emptyList(),
+    isAdminAccount: Boolean = false,
+    adminArcadeFeeTotal: Long = 0L,
+    onOpenWallet: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -128,25 +141,52 @@ fun GamesHomeScreen(
                         fontWeight = FontWeight.Black
                     )
                     Text(
-                        text = "Welcome, ${playerName.ifBlank { "Challenger" }} — pick a table",
+                        text = "Welcome, ${playerName.ifBlank { "Challenger" }} — play Free or Staked",
                         color = GamesColors.TextMuted,
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Box(
+                Spacer(modifier = Modifier.width(10.dp))
+                // Bought Credits Wallet Chip
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = GamesColors.CardDark,
+                    border = BorderStroke(1.2.dp, GamesColors.GoldBorderBrush),
                     modifier = Modifier
-                        .size(50.dp)
-                        .clip(CircleShape)
-                        .background(GamesColors.CardDark)
-                        .border(1.2.dp, GamesColors.GoldBorderBrush, CircleShape),
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onOpenWallet() }
+                        .testTag("games_wallet_chip")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.EmojiEvents,
-                        contentDescription = "VIP Arcade",
-                        tint = GamesColors.GoldLight,
-                        modifier = Modifier.size(26.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AccountBalanceWallet,
+                            contentDescription = "Open Wallet",
+                            tint = GamesColors.GoldLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val bal = wallet?.balance ?: 0L
+                        val canStake = (wallet?.totalPurchased ?: 0L) > 0L
+                        Column {
+                            Text(
+                                text = "$bal cr",
+                                color = GamesColors.GoldLight,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = if (canStake) "Stake Ready" else "Buy Credits",
+                                color = if (canStake) GamesColors.Success else GamesColors.TextMuted,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
 
@@ -171,7 +211,7 @@ fun GamesHomeScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = if (isSupabaseConfigured) {
-                            "Friend 1v1, AI Bot & Live 6-Digit Online Rooms Ready"
+                            "Free & Bought-Credit Stakes • 5% (min 2 cr) Admin Auto-Fee"
                         } else {
                             "Friend 1v1 & vs Computer ready offline"
                         },
@@ -179,6 +219,74 @@ fun GamesHomeScreen(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
+                }
+            }
+
+            // Admin Revenue Card (syali6511@gmail.com only)
+            if (isAdminAccount) {
+                GamesGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_arcade_revenue_card"),
+                    cornerRadius = 20.dp,
+                    contentPadding = PaddingValues(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(GamesColors.Gold.copy(alpha = 0.18f))
+                                    .border(1.dp, GamesColors.Gold, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Shield,
+                                    contentDescription = "Admin Commission",
+                                    tint = GamesColors.GoldLight,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Admin Arcade Revenue",
+                                    color = GamesColors.GoldLight,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "Admin 5% (min 2 cr) Auto Commission • ${ArcadeEconomy.ADMIN_EMAIL}",
+                                    color = GamesColors.TextMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = GamesColors.Success.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, GamesColors.Success.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "$adminArcadeFeeTotal cr collected",
+                                color = GamesColors.Success,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -347,6 +455,127 @@ fun GamesHomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "play_pool_button"
                 )
+            }
+
+            // VIP Arcade Leaderboard
+            GamesGlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vip_arcade_leaderboard_card"),
+                cornerRadius = 24.dp,
+                contentPadding = PaddingValues(18.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Leaderboard,
+                            contentDescription = null,
+                            tint = GamesColors.GoldLight,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "VIP Arcade Leaderboard",
+                            color = GamesColors.TextPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = GamesColors.Gold.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, GamesColors.Gold.copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = "TOP PLAYERS",
+                            color = GamesColors.GoldLight,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                if (leaderboard.isEmpty()) {
+                    Text(
+                        text = "No finished online matches yet — challenge a friend and claim #1!",
+                        color = GamesColors.TextMuted,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        leaderboard.forEachIndexed { index, entry ->
+                            val rank = index + 1
+                            val rankColor = when (rank) {
+                                1 -> GamesColors.GoldLight
+                                2 -> Color(0xFFD8DEE9)
+                                3 -> Color(0xFFCD8B5B)
+                                else -> GamesColors.TextMuted
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(GamesColors.BgDark.copy(alpha = 0.65f))
+                                    .border(
+                                        1.dp,
+                                        if (rank == 1) GamesColors.Gold.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(rankColor.copy(alpha = 0.18f))
+                                        .border(1.dp, rankColor.copy(alpha = 0.6f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "#$rank",
+                                        color = rankColor,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = entry.playerName,
+                                    color = GamesColors.TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "${entry.wins} ${if (entry.wins == 1) "win" else "wins"}",
+                                        color = GamesColors.GoldLight,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    if (entry.creditsWon > 0L) {
+                                        Text(
+                                            text = "+${entry.creditsWon} cr",
+                                            color = GamesColors.Success,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

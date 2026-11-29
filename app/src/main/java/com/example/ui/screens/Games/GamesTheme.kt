@@ -60,8 +60,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.ui.text.style.TextAlign
+import com.example.data.model.ArcadeEconomy
 import com.example.data.model.GamePlayMode
 import com.example.data.model.GameRoom
+import com.example.data.model.UserProfile
+import com.example.data.model.UserWallet
 import com.example.data.supabase.SupabaseRealtimeConnectionState
 import com.example.data.supabase.SupabaseRealtimeStatus
 
@@ -315,12 +325,132 @@ fun GameModeSelectorRow(
 }
 
 @Composable
+fun TurnTimerBar(
+    secondsLeft: Int,
+    maxSeconds: Int = 30,
+    turnOwnerLabel: String,
+    modifier: Modifier = Modifier
+) {
+    val fraction = (secondsLeft.toFloat() / maxSeconds.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    val barColor = when {
+        secondsLeft <= 7 -> GamesColors.Danger
+        secondsLeft <= 15 -> GamesColors.GoldLight
+        else -> GamesColors.Success
+    }
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.Timer,
+                    contentDescription = null,
+                    tint = barColor,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "$turnOwnerLabel turn",
+                    color = GamesColors.TextMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = "${secondsLeft}s",
+                color = barColor,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color.White.copy(alpha = 0.10f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .fillMaxHeight()
+                    .background(barColor)
+            )
+        }
+    }
+}
+
+@Composable
+fun ArcadeReactionBar(
+    enabled: Boolean,
+    latestReactionEmoji: String,
+    latestReactionBy: String,
+    onSendReaction: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            items(ArcadeEconomy.QUICK_REACTIONS, key = { it }) { emoji ->
+                Surface(
+                    shape = CircleShape,
+                    color = GamesColors.CardDark.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, GamesColors.Gold.copy(alpha = 0.32f)),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = enabled) { onSendReaction(emoji) }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(text = emoji, fontSize = 16.sp)
+                    }
+                }
+            }
+        }
+        if (latestReactionEmoji.isNotBlank()) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = GamesColors.Gold.copy(alpha = 0.20f),
+                border = BorderStroke(1.dp, GamesColors.GoldLight.copy(alpha = 0.55f))
+            ) {
+                Text(
+                    text = "$latestReactionEmoji ${latestReactionBy.ifBlank { "Player" }}",
+                    color = GamesColors.GoldLight,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun OnlineRoomLobbyCard(
     activeRoom: GameRoom?,
     localPlayerNumber: Int,
     realtimeStatus: SupabaseRealtimeStatus,
     isBusy: Boolean,
     errorMessage: String?,
+    wallet: UserWallet? = null,
+    selectedStakeCredits: Long = 0L,
+    onSelectStakeCredits: (Long) -> Unit = {},
+    inviteCreators: List<UserProfile> = emptyList(),
+    onOpenWallet: () -> Unit = {},
+    onInviteCreator: (UserProfile, String, Long) -> Unit = { _, _, _ -> },
     onCreateRoom: () -> Unit,
     onJoinRoom: (String) -> Unit,
     onLeaveRoom: () -> Unit,
@@ -329,6 +459,7 @@ fun OnlineRoomLobbyCard(
 ) {
     var codeInput by remember { mutableStateOf("") }
     var copiedNotice by remember { mutableStateOf(false) }
+    var invitedUids by remember(activeRoom?.code) { mutableStateOf<Set<String>>(emptySet()) }
     val clipboardManager = LocalClipboardManager.current
 
     GamesGlassCard(
@@ -412,10 +543,154 @@ fun OnlineRoomLobbyCard(
         Spacer(modifier = Modifier.height(10.dp))
 
         if (activeRoom == null) {
+            // Free + Credits Stake selector
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Match Entry Stake",
+                    color = GamesColors.TextPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(GamesColors.Gold.copy(alpha = 0.14f))
+                        .clickable { onOpenWallet() }
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AccountBalanceWallet,
+                        contentDescription = "Open Wallet",
+                        tint = GamesColors.GoldLight,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    val bal = wallet?.balance ?: 0L
+                    val boughtTag = if ((wallet?.totalPurchased ?: 0L) > 0L) "$bal cr" else "$bal cr (Buy to stake)"
+                    Text(
+                        text = boughtTag,
+                        color = GamesColors.GoldLight,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(ArcadeEconomy.STAKE_OPTIONS, key = { it }) { stake ->
+                    val isSelected = selectedStakeCredits == stake
+                    val label = if (stake == 0L) "Free" else "$stake cr"
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) GamesColors.Gold.copy(alpha = 0.24f) else GamesColors.BgDark.copy(alpha = 0.8f),
+                        border = BorderStroke(
+                            width = if (isSelected) 1.4.dp else 1.dp,
+                            color = if (isSelected) GamesColors.Gold else Color.White.copy(alpha = 0.14f)
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectStakeCredits(stake) }
+                            .testTag("stake_option_$stake")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (isSelected) GamesColors.GoldLight else GamesColors.TextMuted,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            val breakdown = remember(selectedStakeCredits) {
+                ArcadeEconomy.computePotBreakdown(selectedStakeCredits)
+            }
+            val stakeEligibilityErr = remember(wallet, selectedStakeCredits) {
+                ArcadeEconomy.validateBoughtCreditsForStake(wallet, selectedStakeCredits)
+            }
+            if (selectedStakeCredits > 0L) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = GamesColors.BgDark.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, GamesColors.Gold.copy(alpha = 0.28f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "${breakdown.stakePerPlayer} vs ${breakdown.stakePerPlayer} cr • Total Pot ${breakdown.totalPot} cr",
+                            color = GamesColors.GoldLight,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Winner gets ${breakdown.winnerPayout} cr • 5% Admin Fee (min 2 cr): ${breakdown.adminFee} cr auto-transferred",
+                            color = GamesColors.TextMuted,
+                            fontSize = 10.5.sp
+                        )
+                    }
+                }
+            }
+
+            if (stakeEligibilityErr != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GamesColors.Gold.copy(alpha = 0.14f))
+                        .border(1.dp, GamesColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stakeEligibilityErr,
+                        color = GamesColors.GoldLight,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = onOpenWallet,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GamesColors.Gold),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 38.dp)
+                    ) {
+                        Text("Buy Credits", color = GamesColors.GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
             GoldGradientButton(
-                text = if (isBusy) "Creating Room..." else "Create 6-Digit Room",
+                text = when {
+                    isBusy -> "Creating Room..."
+                    selectedStakeCredits > 0L -> "Create $selectedStakeCredits cr Room"
+                    else -> "Create Free 6-Digit Room"
+                },
                 onClick = onCreateRoom,
-                enabled = !isBusy,
+                enabled = !isBusy && stakeEligibilityErr == null,
                 modifier = Modifier.fillMaxWidth(),
                 testTag = "create_online_room_button"
             )
@@ -486,13 +761,32 @@ fun OnlineRoomLobbyCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = activeRoom.code,
-                        color = GamesColors.GoldLight,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 3.sp
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = activeRoom.code,
+                            color = GamesColors.GoldLight,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 3.sp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = (if (activeRoom.isStaked) GamesColors.Gold else GamesColors.Success).copy(alpha = 0.18f),
+                            border = BorderStroke(
+                                1.dp,
+                                (if (activeRoom.isStaked) GamesColors.Gold else GamesColors.Success).copy(alpha = 0.45f)
+                            )
+                        ) {
+                            Text(
+                                text = if (activeRoom.isStaked) "${activeRoom.stakeCredits} cr Stake" else "FREE",
+                                color = if (activeRoom.isStaked) GamesColors.GoldLight else GamesColors.Success,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                     val opponentText = if (activeRoom.player2Name.isBlank()) {
                         "Waiting for Player 2 to join..."
                     } else {
@@ -506,10 +800,16 @@ fun OnlineRoomLobbyCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (localPlayerNumber == 1) "You are Player 1" else "You are Player 2",
+                        text = if (activeRoom.isStaked) {
+                            "Pot ${activeRoom.breakdown.totalPot} cr • Winner +${activeRoom.winnerPayoutCredits} cr • Fee ${activeRoom.adminFeeCredits} cr"
+                        } else {
+                            if (localPlayerNumber == 1) "You are Player 1" else "You are Player 2"
+                        },
                         color = GamesColors.Gold,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 IconButton(
@@ -535,6 +835,64 @@ fun OnlineRoomLobbyCard(
                     Text("Leave", color = Color(0xFFFFB8C0), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
+
+            // 1-Tap DM Match Invites while waiting for P2
+            if (activeRoom.player2Name.isBlank() && inviteCreators.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Invite a Friend via DM",
+                    color = GamesColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(inviteCreators.take(10), key = { it.userId }) { creator ->
+                        val sent = creator.userId in invitedUids
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (sent) GamesColors.Success.copy(alpha = 0.16f) else GamesColors.BgDark.copy(alpha = 0.85f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (sent) GamesColors.Success else GamesColors.Gold.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .clip(RoundedCornerShape(50))
+                                .clickable(enabled = !sent) {
+                                    invitedUids = invitedUids + creator.userId
+                                    onInviteCreator(creator, activeRoom.code, activeRoom.stakeCredits)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Send,
+                                    contentDescription = null,
+                                    tint = if (sent) GamesColors.Success else GamesColors.GoldLight,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (sent) "Sent @${creator.username}" else "@${creator.username}",
+                                    color = if (sent) GamesColors.Success else GamesColors.TextPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
+

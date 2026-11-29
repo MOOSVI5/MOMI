@@ -10,6 +10,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
+import kotlin.math.ceil
+
 enum class GameType(val dbKey: String, val displayName: String) {
     LUDO("LUDO", "Ludo 1v1"),
     POOL("POOL", "8 Ball Pool 1v1");
@@ -26,17 +28,110 @@ enum class GamePlayMode(val label: String) {
     ONLINE("Online Room")
 }
 
+data class ArcadePotBreakdown(
+    val stakePerPlayer: Long,
+    val totalPot: Long,
+    val adminFee: Long,
+    val winnerPayout: Long
+)
+
+object ArcadeEconomy {
+    const val ADMIN_EMAIL = "syali6511@gmail.com"
+    const val ADMIN_FEE_RATE = 0.05
+    const val MIN_ADMIN_FEE_CREDITS = 2L
+    val STAKE_OPTIONS: List<Long> = listOf(0L, 5L, 10L, 25L, 50L, 100L)
+    val QUICK_REACTIONS: List<String> = listOf("🔥", "👏", "👑", "🎯", "😂", "⚡")
+
+    fun computePotBreakdown(stakePerPlayer: Long): ArcadePotBreakdown {
+        val cleanStake = stakePerPlayer.coerceAtLeast(0L)
+        if (cleanStake == 0L) {
+            return ArcadePotBreakdown(
+                stakePerPlayer = 0L,
+                totalPot = 0L,
+                adminFee = 0L,
+                winnerPayout = 0L
+            )
+        }
+        val totalPot = cleanStake * 2L
+        val fivePct = ceil(totalPot * ADMIN_FEE_RATE).toLong()
+        val adminFee = maxOf(MIN_ADMIN_FEE_CREDITS, fivePct).coerceAtMost(totalPot - 1L)
+        return ArcadePotBreakdown(
+            stakePerPlayer = cleanStake,
+            totalPot = totalPot,
+            adminFee = adminFee,
+            winnerPayout = totalPot - adminFee
+        )
+    }
+
+    fun validateBoughtCreditsForStake(wallet: UserWallet?, stakeCredits: Long): String? {
+        if (stakeCredits <= 0L) return null
+        if (wallet == null || wallet.totalPurchased <= 0L) {
+            return "Credits must be bought in Wallet before entering staked matches."
+        }
+        if (wallet.balance < stakeCredits) {
+            return "Need $stakeCredits bought credits (Balance: ${wallet.balance} cr). Top up in Wallet."
+        }
+        return null
+    }
+}
+
+data class ArcadeLeaderboardEntry(
+    val playerKey: String,
+    val playerName: String,
+    val wins: Int,
+    val creditsWon: Long
+)
+
+data class ArcadeInvitePayload(
+    val game: GameType,
+    val roomCode: String,
+    val stakeCredits: Long
+)
+
+object ArcadeInviteCodec {
+    private const val PREFIX = "[ARCADE_INVITE|"
+
+    fun encodeInviteMessage(game: GameType, roomCode: String, stakeCredits: Long): String {
+        val stakeText = if (stakeCredits > 0L) "$stakeCredits cr Stake" else "Free Match"
+        return "$PREFIX${game.dbKey}|${roomCode.trim()}|${stakeCredits.coerceAtLeast(0L)}] 🎮 Join my ${game.displayName} Room #$roomCode ($stakeText)!"
+    }
+
+    fun parseInviteMessage(rawText: String?): ArcadeInvitePayload? {
+        val text = rawText?.trim() ?: return null
+        if (!text.startsWith(PREFIX)) return null
+        val endIdx = text.indexOf(']')
+        if (endIdx <= PREFIX.length) return null
+        val parts = text.substring(PREFIX.length, endIdx).split('|')
+        if (parts.size < 2) return null
+        val game = GameType.fromDbKey(parts[0])
+        val code = parts[1].trim()
+        if (code.length != 6 || !code.all { it.isDigit() }) return null
+        val stake = parts.getOrNull(2)?.trim()?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        return ArcadeInvitePayload(game = game, roomCode = code, stakeCredits = stake)
+    }
+}
+
 data class GameRoom(
     val id: String = "",
     val code: String = "",
     val game: GameType = GameType.LUDO,
+    val player1Uid: String = "",
     val player1Name: String = "Player 1",
+    val player2Uid: String = "",
     val player2Name: String = "",
     val status: String = "WAITING", // WAITING | PLAYING | FINISHED
     val stateMap: Map<String, Any?> = emptyMap(),
     val turn: Int = 1,
-    val winner: String = ""
-)
+    val winner: String = "",
+    val winnerUid: String = "",
+    val stakeCredits: Long = 0L,
+    val adminFeeCredits: Long = 0L,
+    val winnerPayoutCredits: Long = 0L,
+    val settled: Boolean = false
+) {
+    val isStaked: Boolean get() = stakeCredits > 0L
+    val breakdown: ArcadePotBreakdown get() = ArcadeEconomy.computePotBreakdown(stakeCredits)
+}
 
 // ============================================================================
 // LUDO 1v1 ENGINE (2 Players: Player 1 Red, Player 2 Blue, 2 Tokens each)
@@ -50,7 +145,10 @@ data class LudoGameState(
     val hasRolled: Boolean = false,
     val winner: Int = 0, // 0 = None, 1 = Red, 2 = Blue
     val statusMessage: String = "Red's turn — Roll the dice!",
-    val moveSeq: Int = 0
+    val moveSeq: Int = 0,
+    val reactionEmoji: String = "",
+    val reactionBy: String = "",
+    val reactionSeq: Int = 0
 )
 
 object LudoEngine {
@@ -285,7 +383,10 @@ object LudoEngine {
         "rolled" to state.hasRolled,
         "winner" to state.winner,
         "msg" to state.statusMessage,
-        "seq" to state.moveSeq
+        "seq" to state.moveSeq,
+        "rx" to state.reactionEmoji,
+        "rxBy" to state.reactionBy,
+        "rxSeq" to state.reactionSeq
     )
 
     fun stateFromMap(map: Map<String, Any?>, fallbackTurn: Int = 1): LudoGameState {
@@ -309,7 +410,10 @@ object LudoEngine {
             winner = intVal("winner", 0).coerceIn(0, 2),
             statusMessage = map["msg"]?.toString()?.takeIf { it.isNotBlank() }
                 ?: "Tap roll to play",
-            moveSeq = intVal("seq", 0)
+            moveSeq = intVal("seq", 0),
+            reactionEmoji = map["rx"]?.toString().orEmpty(),
+            reactionBy = map["rxBy"]?.toString().orEmpty(),
+            reactionSeq = intVal("rxSeq", 0)
         )
     }
 }
@@ -352,7 +456,10 @@ data class PoolGameState(
     val ballInHand: Boolean = false,
     val winner: Int = 0, // 0 = playing, 1 = P1 won, 2 = P2 won
     val statusMessage: String = "Break shot! Drag from cue ball to aim",
-    val shotSeq: Int = 0
+    val shotSeq: Int = 0,
+    val reactionEmoji: String = "",
+    val reactionBy: String = "",
+    val reactionSeq: Int = 0
 )
 
 data class PoolShotResolution(
@@ -764,7 +871,10 @@ object PoolEngine {
             "bih" to state.ballInHand,
             "winner" to state.winner,
             "msg" to state.statusMessage,
-            "seq" to state.shotSeq
+            "seq" to state.shotSeq,
+            "rx" to state.reactionEmoji,
+            "rxBy" to state.reactionBy,
+            "rxSeq" to state.reactionSeq
         )
     }
 
@@ -807,7 +917,10 @@ object PoolEngine {
             winner = intVal("winner", 0).coerceIn(0, 2),
             statusMessage = map["msg"]?.toString()?.takeIf { it.isNotBlank() }
                 ?: "Drag from cue ball to shoot",
-            shotSeq = intVal("seq", 0)
+            shotSeq = intVal("seq", 0),
+            reactionEmoji = map["rx"]?.toString().orEmpty(),
+            reactionBy = map["rxBy"]?.toString().orEmpty(),
+            reactionSeq = intVal("rxSeq", 0)
         )
     }
 }

@@ -94,6 +94,8 @@ fun PostCard(
     isPrebufferActive: Boolean = false,
     isDetailMode: Boolean = false,
     externalMuted: Boolean? = null,
+    externalSeekTargetMs: Long? = null,
+    externalSeekNonce: Int = 0,
     onMuteChange: ((Boolean) -> Unit)? = null,
     onPostClick: () -> Unit = {},
     onHashtagClick: (String) -> Unit = {},
@@ -471,6 +473,8 @@ fun PostCard(
                     showMuteButton = true,
                     showDurationBadge = true,
                     contentScale = ContentScale.Fit,
+                    externalSeekTargetMs = externalSeekTargetMs,
+                    externalSeekNonce = externalSeekNonce,
                     onDoubleTap = {
                         showDoubleTapHeart = true
                         onDoubleTapLike()

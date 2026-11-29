@@ -44,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,6 +73,8 @@ import com.example.data.model.GameRoom
 import com.example.data.model.GameType
 import com.example.data.model.LudoEngine
 import com.example.data.model.LudoGameState
+import com.example.data.model.UserProfile
+import com.example.data.model.UserWallet
 import com.example.data.supabase.SupabaseRealtimeStatus
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -87,20 +90,28 @@ fun LudoGameScreen(
     realtimeStatus: SupabaseRealtimeStatus,
     isRoomBusy: Boolean,
     roomError: String?,
-    onCreateOnlineRoom: (Map<String, Any?>) -> Unit,
+    onCreateOnlineRoom: (Map<String, Any?>, Long) -> Unit,
     onJoinOnlineRoom: (String) -> Unit,
     onPushOnlineState: (code: String, status: String, stateMap: Map<String, Any?>, turn: Int, winner: String) -> Unit,
     onLeaveOnlineRoom: () -> Unit,
     onDismissRoomError: () -> Unit,
     onBack: () -> Unit,
+    wallet: UserWallet? = null,
+    inviteCreators: List<UserProfile> = emptyList(),
+    initialAutoJoinCode: String? = null,
+    onAutoJoinConsumed: () -> Unit = {},
+    onOpenWallet: () -> Unit = {},
+    onInviteCreator: (UserProfile, String, Long) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     var mode by remember { mutableStateOf(GamePlayMode.SAME_DEVICE) }
     var joinedAsCreator by remember { mutableStateOf<Boolean?>(null) }
+    var selectedStakeCredits by remember { mutableLongStateOf(0L) }
     var gameState by remember { mutableStateOf(LudoGameState()) }
     var isDiceRolling by remember { mutableStateOf(false) }
     var displayDiceFace by remember { mutableIntStateOf(1) }
+    var turnSecondsLeft by remember { mutableIntStateOf(30) }
 
     val localPlayerNumber = when (mode) {
         GamePlayMode.ONLINE -> if (joinedAsCreator == false) 2 else 1
@@ -129,11 +140,21 @@ fun LudoGameScreen(
         onBack()
     }
 
+    LaunchedEffect(initialAutoJoinCode) {
+        val code = initialAutoJoinCode?.trim()
+        if (!code.isNullOrBlank()) {
+            mode = GamePlayMode.ONLINE
+            joinedAsCreator = false
+            onJoinOnlineRoom(code)
+            onAutoJoinConsumed()
+        }
+    }
+
     // Apply incoming Supabase room updates in Online mode
     LaunchedEffect(activeRoom, mode) {
         if (mode == GamePlayMode.ONLINE && activeRoom != null && activeRoom.game == GameType.LUDO) {
             val remote = LudoEngine.stateFromMap(activeRoom.stateMap, activeRoom.turn)
-            if (remote.moveSeq >= gameState.moveSeq || gameState.moveSeq == 0) {
+            if (remote.moveSeq > gameState.moveSeq || remote.reactionSeq > gameState.reactionSeq || gameState.moveSeq == 0) {
                 gameState = remote
                 if (!isDiceRolling) {
                     displayDiceFace = remote.diceValue
@@ -241,6 +262,34 @@ fun LudoGameScreen(
         GamePlayMode.ONLINE -> gameState.winner == 0 && onlineReady && gameState.currentTurn == localPlayerNumber
     }
 
+    // 30-second Turn Timer
+    LaunchedEffect(mode, gameState.currentTurn, gameState.moveSeq, gameState.winner, onlineReady) {
+        turnSecondsLeft = 30
+        if (gameState.winner != 0) return@LaunchedEffect
+        if (mode == GamePlayMode.ONLINE && !onlineReady) return@LaunchedEffect
+        while (turnSecondsLeft > 0) {
+            delay(1000L)
+            turnSecondsLeft -= 1
+        }
+        val shouldAutoPass = when (mode) {
+            GamePlayMode.SAME_DEVICE -> true
+            GamePlayMode.VS_COMPUTER -> gameState.currentTurn == 1
+            GamePlayMode.ONLINE -> gameState.currentTurn == localPlayerNumber
+        }
+        if (shouldAutoPass && gameState.winner == 0) {
+            val nextTurn = if (gameState.currentTurn == 1) 2 else 1
+            val nextLabel = if (nextTurn == 1) p1Label else p2Label
+            val timedOut = gameState.copy(
+                currentTurn = nextTurn,
+                hasRolled = false,
+                statusMessage = "Time's up! $nextLabel's turn",
+                moveSeq = gameState.moveSeq + 1
+            )
+            gameState = timedOut
+            syncIfOnline(timedOut)
+        }
+    }
+
     val pulseTransition = rememberInfiniteTransition(label = "ludo_pulse")
     val glowPulse by pulseTransition.animateFloat(
         initialValue = 0.72f,
@@ -327,11 +376,17 @@ fun LudoGameScreen(
                     realtimeStatus = realtimeStatus,
                     isBusy = isRoomBusy,
                     errorMessage = roomError,
+                    wallet = wallet,
+                    selectedStakeCredits = selectedStakeCredits,
+                    onSelectStakeCredits = { selectedStakeCredits = it },
+                    inviteCreators = inviteCreators,
+                    onOpenWallet = onOpenWallet,
+                    onInviteCreator = onInviteCreator,
                     onCreateRoom = {
                         joinedAsCreator = true
                         val fresh = LudoGameState(statusMessage = "Match ready! Red rolls first")
                         gameState = fresh
-                        onCreateOnlineRoom(LudoEngine.stateToMap(fresh))
+                        onCreateOnlineRoom(LudoEngine.stateToMap(fresh), selectedStakeCredits)
                     },
                     onJoinRoom = { code ->
                         joinedAsCreator = false
@@ -343,6 +398,35 @@ fun LudoGameScreen(
                     },
                     onDismissError = onDismissRoomError
                 )
+            }
+
+            // Active Online Stake / Match Pot Banner
+            if (mode == GamePlayMode.ONLINE && activeRoom != null && activeRoom.player2Name.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = (if (activeRoom.isStaked) GamesColors.Gold else GamesColors.Success).copy(alpha = 0.14f),
+                    border = BorderStroke(
+                        1.dp,
+                        (if (activeRoom.isStaked) GamesColors.Gold else GamesColors.Success).copy(alpha = 0.42f)
+                    )
+                ) {
+                    Text(
+                        text = if (activeRoom.isStaked) {
+                            "Pot ${activeRoom.breakdown.totalPot} cr • Winner +${activeRoom.winnerPayoutCredits} cr • Fee ${activeRoom.adminFeeCredits} cr"
+                        } else {
+                            "FREE ONLINE MATCH • Room #${activeRoom.code}"
+                        },
+                        color = if (activeRoom.isStaked) GamesColors.GoldLight else GamesColors.Success,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
 
             // Players & Score Pills
@@ -365,6 +449,14 @@ fun LudoGameScreen(
                     isActive = gameState.currentTurn == 2 && gameState.winner == 0,
                     isWinner = gameState.winner == 2,
                     modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (gameState.winner == 0 && onlineReady) {
+                TurnTimerBar(
+                    secondsLeft = turnSecondsLeft,
+                    maxSeconds = 30,
+                    turnOwnerLabel = if (gameState.currentTurn == 1) p1Label else p2Label
                 )
             }
 
@@ -636,6 +728,27 @@ fun LudoGameScreen(
                 }
             }
 
+            // Live Emoji Reactions Bar
+            ArcadeReactionBar(
+                enabled = onlineReady,
+                latestReactionEmoji = gameState.reactionEmoji,
+                latestReactionBy = gameState.reactionBy,
+                onSendReaction = { emoji ->
+                    val senderLabel = when (mode) {
+                        GamePlayMode.ONLINE -> if (localPlayerNumber == 1) p1Label else p2Label
+                        GamePlayMode.VS_COMPUTER -> playerName.ifBlank { "You" }
+                        GamePlayMode.SAME_DEVICE -> if (gameState.currentTurn == 1) p1Label else p2Label
+                    }
+                    val updated = gameState.copy(
+                        reactionEmoji = emoji,
+                        reactionBy = senderLabel,
+                        reactionSeq = gameState.reactionSeq + 1
+                    )
+                    gameState = updated
+                    syncIfOnline(updated)
+                }
+            )
+
             // Bottom Control Dock: Status + Animated Dice + Gold Roll / Winner Card
             GamesGlassCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -644,6 +757,11 @@ fun LudoGameScreen(
             ) {
                 if (gameState.winner != 0) {
                     val winnerName = if (gameState.winner == 1) p1Label else p2Label
+                    val stakedSummary = if (mode == GamePlayMode.ONLINE && activeRoom?.isStaked == true) {
+                        "+${activeRoom.winnerPayoutCredits} cr to winner • ${activeRoom.adminFeeCredits} cr Admin fee"
+                    } else {
+                        "Both tokens reached the golden crown."
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -668,16 +786,24 @@ fun LudoGameScreen(
                                     fontWeight = FontWeight.Black
                                 )
                                 Text(
-                                    text = "Both tokens reached the golden crown.",
-                                    color = GamesColors.TextMuted,
-                                    fontSize = 12.sp
+                                    text = stakedSummary,
+                                    color = if (mode == GamePlayMode.ONLINE && activeRoom?.isStaked == true) GamesColors.Success else GamesColors.TextMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (mode == GamePlayMode.ONLINE && activeRoom?.isStaked == true) FontWeight.Bold else FontWeight.Normal
                                 )
                             }
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         GoldGradientButton(
-                            text = "Play Again",
-                            onClick = { resetMatch() },
+                            text = if (mode == GamePlayMode.ONLINE) "New Match" else "Rematch",
+                            onClick = {
+                                if (mode == GamePlayMode.ONLINE && activeRoom?.isStaked == true) {
+                                    joinedAsCreator = null
+                                    onLeaveOnlineRoom()
+                                } else {
+                                    resetMatch()
+                                }
+                            },
                             modifier = Modifier.width(136.dp),
                             testTag = "ludo_play_again_button"
                         )

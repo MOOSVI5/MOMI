@@ -57,6 +57,22 @@ object AppearancePrefs {
     private const val KEY_USER_GEMINI_API_KEY = "user_gemini_api_key"
     private const val KEY_CACHED_PROFILE_PREFIX = "cached_profile_json_"
     private const val KEY_CACHED_FEED_POSTS = "cached_feed_posts_json"
+    private const val KEY_VIDEO_RESUME_PREFIX = "video_resume_ms_"
+
+    fun saveVideoResumePosition(context: Context, mediaId: String, positionMs: Long) {
+        if (mediaId.isBlank()) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong("$KEY_VIDEO_RESUME_PREFIX$mediaId", positionMs.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun loadVideoResumePosition(context: Context, mediaId: String): Long {
+        if (mediaId.isBlank()) return 0L
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong("$KEY_VIDEO_RESUME_PREFIX$mediaId", 0L)
+            .coerceAtLeast(0L)
+    }
 
     fun loadThemePreference(context: Context): ThemePreference {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
