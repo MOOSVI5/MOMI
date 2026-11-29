@@ -26,6 +26,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.RgbFilter
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -986,6 +987,7 @@ object MediaAssets {
     suspend fun normalizeVideoForUpload(
         context: Context,
         localVideoPath: String,
+        filterTag: String = "NONE",
         onProgress: ((Float) -> Unit)? = null
     ): NormalizedVideoResult {
         val sourceFile = File(localVideoPath)
@@ -1001,7 +1003,7 @@ object MediaAssets {
             extractVideoSourceMetadata(localVideoPath)
         }
         val plan = computeVideoNormalizationPlan(sourceMeta)
-        if (!plan.shouldTranscode) {
+        if (!plan.shouldTranscode && filterTag.equals("NONE", true)) {
             Log.d(
                 TAG,
                 "Video already normalized (${sourceMeta.orientedWidthPx}x${sourceMeta.orientedHeightPx}, ${sourceMeta.frameRateFps}fps); skipping transcode."
@@ -1022,6 +1024,9 @@ object MediaAssets {
         val timeoutMs = ((sourceMeta.durationMs * 1.5).toLong()).coerceIn(60_000L, 1_200_000L)
 
         val videoEffects = buildList {
+            if (filterTag.equals("MONO", true) || filterTag.equals("NOIR", true) || filterTag.equals("GRAYSCALE", true)) {
+                add(RgbFilter.createGrayscaleFilter())
+            }
             if (plan.needsFrameRateCap) {
                 add(FrameDropEffect.createDefaultFrameDropEffect(plan.targetFps))
             }

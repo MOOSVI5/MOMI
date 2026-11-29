@@ -79,6 +79,7 @@ class SupabasePrimaryBackend(
         mediaType: String,
         localVideoPath: String?,
         localAudioPath: String?,
+        filterTag: String = "NONE",
         ownerUid: String = MomiSupabaseClient.activeSession?.userId.orEmpty(),
         onProgressStatus: ((String) -> Unit)? = null
     ): UploadedMediaUrls {
@@ -131,7 +132,8 @@ class SupabasePrimaryBackend(
             onProgressStatus?.invoke("Normalizing video...")
             val normalized = MediaAssets.normalizeVideoForUpload(
                 context = context.applicationContext,
-                localVideoPath = localVideoPath
+                localVideoPath = localVideoPath,
+                filterTag = filterTag
             ) { progress ->
                 val pct = (progress * 100f).toInt().coerceIn(0, 100)
                 onProgressStatus?.invoke(

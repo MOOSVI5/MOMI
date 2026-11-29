@@ -2396,6 +2396,7 @@ class MomiViewModel(
                     mediaType = mediaType,
                     localVideoPath = localVideoPath,
                     localAudioPath = localAudioPath,
+                    filterTag = filterTag,
                     ownerUid = currentUserId,
                     onProgressStatus = { status -> _mediaUploadStatus.value = status }
                 )
