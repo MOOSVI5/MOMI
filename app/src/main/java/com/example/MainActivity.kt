@@ -1325,40 +1325,6 @@ private fun LumaApp(
                                 onBoostPostWithCredits = { post, option ->
                                     viewModel.boostPostWithCredits(post, option)
                                 },
-                                isOwnerAccount = viewModel.isOwnerAccount,
-                                adminArcadeFeeTotal = adminArcadeFeeTotal,
-                                adminAllWallets = adminAllWallets,
-                                adminAllCreditTransactions = adminAllCreditTx,
-                                pkrPaymentConfig = pkrPaymentConfig,
-                                onSubmitPkrTopUp = { credits, amountPkr, channel, tid, senderAcc, onDone ->
-                                    viewModel.submitPkrTopUpRequest(
-                                        creditsAmount = credits,
-                                        amountPkr = amountPkr,
-                                        channel = channel,
-                                        tid = tid,
-                                        senderAccount = senderAcc,
-                                        onComplete = onDone
-                                    )
-                                },
-                                onAdminAdjustCredits = { uid, uname, mode, amt, purchased, note, perk, verified ->
-                                    viewModel.adminAdjustUserCredits(
-                                        targetUid = uid,
-                                        targetUsername = uname,
-                                        mode = mode,
-                                        amount = amt,
-                                        markAsPurchased = purchased,
-                                        note = note,
-                                        perk = perk,
-                                        grantVerified = verified
-                                    )
-                                },
-                                onAdminProcessPkrRequest = { tx, approve ->
-                                    viewModel.adminApprovePkrTopUp(tx, approve)
-                                },
-                                onSavePkrPaymentConfig = { cfg ->
-                                    viewModel.savePkrPaymentConfig(cfg)
-                                },
-                                onRefreshAdminData = viewModel::refreshAdminCreditControlData,
                                 onBack = { navController.popBackStack() }
                             )
                         }

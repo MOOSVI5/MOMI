@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,14 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Stars
@@ -54,7 +50,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,12 +68,10 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.billing.PlayBillingUiState
 import com.example.data.model.AccountPerkItem
-import com.example.data.model.AdminCreditActionMode
 import com.example.data.model.CreditPackageOption
 import com.example.data.model.CreditTransaction
 import com.example.data.model.LiveGiftItem
 import com.example.data.model.MomiCreditCatalog
-import com.example.data.model.PkrPaymentConfig
 import com.example.data.model.Post
 import com.example.data.model.PostBoostOption
 import com.example.data.model.UserProfile
@@ -89,6 +82,7 @@ import com.example.ui.components.SendGiftBottomSheet
 import com.example.ui.theme.MaroonVibrant
 import com.example.ui.theme.SilkBlueDeep
 import com.example.util.MediaAssets
+import java.util.Locale
 
 @Composable
 fun WalletScreen(
@@ -107,32 +101,6 @@ fun WalletScreen(
     ownPosts: List<Post> = emptyList(),
     onUpdatePartnerConsent: (Boolean) -> Unit = {},
     onBoostPostWithCredits: (Post, PostBoostOption) -> Unit = { _, _ -> },
-    isOwnerAccount: Boolean = false,
-    adminArcadeFeeTotal: Long = 0L,
-    adminAllWallets: List<UserWallet> = emptyList(),
-    adminAllCreditTransactions: List<CreditTransaction> = emptyList(),
-    pkrPaymentConfig: PkrPaymentConfig = PkrPaymentConfig(),
-    onSubmitPkrTopUp: (
-        credits: Long,
-        amountPkr: Long,
-        channel: String,
-        tid: String,
-        senderAccount: String,
-        onDone: (Boolean) -> Unit
-    ) -> Unit = { _, _, _, _, _, _ -> },
-    onAdminAdjustCredits: (
-        targetUid: String,
-        targetUsername: String,
-        mode: AdminCreditActionMode,
-        amount: Long,
-        markAsPurchased: Boolean,
-        note: String,
-        perk: AccountPerkItem?,
-        grantVerified: Boolean
-    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
-    onAdminProcessPkrRequest: (tx: CreditTransaction, approve: Boolean) -> Unit = { _, _ -> },
-    onSavePkrPaymentConfig: (PkrPaymentConfig) -> Unit = {},
-    onRefreshAdminData: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -141,31 +109,17 @@ fun WalletScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var giftTargetCreator by remember { mutableStateOf<UserProfile?>(null) }
     var boostTargetPost by remember { mutableStateOf<Post?>(null) }
-    var pkrCheckoutCredits by remember { mutableStateOf<Long?>(null) }
-
-    LaunchedEffect(selectedTab, isOwnerAccount) {
-        if (isOwnerAccount && selectedTab == 4) {
-            onRefreshAdminData()
-        }
-    }
 
     val balance = wallet?.balance ?: 0L
     val totalPurchased = wallet?.totalPurchased ?: 0L
     val totalEarned = wallet?.totalEarned ?: 0L
     val totalSpent = wallet?.totalSpent ?: 0L
     val unlockedPerks = wallet?.unlockedPerks.orEmpty()
-    val accountTierLabel = if (isOwnerAccount) {
-        "Owner Unlimited"
+    val accountTierLabel = MomiCreditCatalog.tierLabel(wallet?.accountTier ?: MomiCreditCatalog.TIER_STANDARD)
+    val verificationLabel = if (profile?.isVerified == true) {
+        "Verified Creator"
     } else {
-        MomiCreditCatalog.tierLabel(wallet?.accountTier ?: MomiCreditCatalog.TIER_STANDARD)
-    }
-    val verificationLabel = when {
-        isOwnerAccount -> "Owner Control"
-        profile?.isVerified == true -> "Verified Creator"
-        else -> MomiCreditCatalog.verificationLabel(wallet?.verificationTier ?: MomiCreditCatalog.VERIFICATION_NONE)
-    }
-    val pendingPkrCount = remember(adminAllCreditTransactions) {
-        adminAllCreditTransactions.count { it.isPkrPendingRequest }
+        MomiCreditCatalog.verificationLabel(wallet?.verificationTier ?: MomiCreditCatalog.VERIFICATION_NONE)
     }
 
     val otherCreators = remember(allCreators, currentUserId) {
@@ -178,7 +132,6 @@ fun WalletScreen(
             isLiveContext = false,
             wallet = wallet,
             isProcessing = isProcessing,
-            isOwnerAccount = isOwnerAccount,
             onSendGift = { gift ->
                 onSendGiftToCreator(creator.userId, creator.username, gift)
                 giftTargetCreator = null
@@ -193,7 +146,6 @@ fun WalletScreen(
             post = post,
             wallet = wallet,
             isProcessing = isProcessing,
-            isOwnerAccount = isOwnerAccount,
             onSelectBoost = { option ->
                 onBoostPostWithCredits(post, option)
                 boostTargetPost = null
@@ -203,23 +155,6 @@ fun WalletScreen(
                 selectedTab = 0
             },
             onDismiss = { boostTargetPost = null }
-        )
-    }
-
-    pkrCheckoutCredits?.let { initialCredits ->
-        PkrPaymentBottomSheet(
-            initialCredits = initialCredits,
-            pkrConfig = pkrPaymentConfig,
-            isProcessing = isProcessing,
-            onSubmitPkrPayment = { credits, amountPkr, channel, tid, senderAcc ->
-                onSubmitPkrTopUp(credits, amountPkr, channel, tid, senderAcc) { ok ->
-                    if (ok) {
-                        pkrCheckoutCredits = null
-                        selectedTab = 3
-                    }
-                }
-            },
-            onDismiss = { pkrCheckoutCredits = null }
         )
     }
 
@@ -233,7 +168,7 @@ fun WalletScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
@@ -248,7 +183,7 @@ fun WalletScreen(
                     tint = MaterialTheme.colorScheme.onBackground
                 )
             }
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Momi Pay & Credits",
@@ -276,22 +211,22 @@ fun WalletScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item(key = "wallet_hero_card") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(24.dp))
                         .background(
                             Brush.linearGradient(
                                 colors = listOf(SilkBlueDeep, MaroonVibrant)
                             )
                         )
-                        .padding(18.dp)
+                        .padding(20.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -328,38 +263,27 @@ fun WalletScreen(
 
                         Row(verticalAlignment = Alignment.Bottom) {
                             Icon(
-                                imageVector = if (isOwnerAccount) Icons.Filled.AllInclusive else Icons.Filled.Toll,
+                                imageVector = Icons.Filled.Toll,
                                 contentDescription = "Credits",
                                 tint = Color(0xFFFFD54F),
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(32.dp)
                                     .padding(bottom = 3.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (isOwnerAccount) "∞ Unlimited" else MediaAssets.formatCompactCount(balance),
+                                text = MediaAssets.formatCompactCount(balance),
                                 color = Color.White,
-                                fontSize = if (isOwnerAccount) 30.sp else 34.sp,
+                                fontSize = 36.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.testTag("wallet_balance_text")
                             )
-                            if (!isOwnerAccount) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "credits",
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.padding(bottom = 5.dp)
-                                )
-                            }
-                        }
-
-                        if (isOwnerAccount) {
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Master Reserve: ${MediaAssets.formatCompactCount(balance)} cr · 5% Fee Pool: $adminArcadeFeeTotal cr",
-                                color = Color.White.copy(alpha = 0.86f),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
+                                text = "credits",
+                                color = Color.White.copy(alpha = 0.85f),
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.padding(bottom = 6.dp)
                             )
                         }
 
@@ -367,11 +291,7 @@ fun WalletScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            WalletStatChip(
-                                label = if (isOwnerAccount) "Reserve" else "Purchased",
-                                value = if (isOwnerAccount) balance else totalPurchased,
-                                modifier = Modifier.weight(1f)
-                            )
+                            WalletStatChip("Purchased", totalPurchased, Modifier.weight(1f))
                             WalletStatChip("Gift Earned", totalEarned, Modifier.weight(1f))
                             WalletStatChip("Spent", totalSpent, Modifier.weight(1f))
                         }
@@ -380,38 +300,28 @@ fun WalletScreen(
             }
 
             item(key = "wallet_tabs") {
-                val tabs = buildList {
-                    add(Triple(0, "Top Up", Icons.Filled.ShoppingBag))
-                    add(Triple(1, "Gift", Icons.Filled.CardGiftcard))
-                    add(Triple(2, "Perks", Icons.Filled.WorkspacePremium))
-                    add(Triple(3, "History", Icons.Filled.History))
-                    if (isOwnerAccount) {
-                        add(
-                            Triple(
-                                4,
-                                if (pendingPkrCount > 0) "Control ($pendingPkrCount)" else "Control",
-                                Icons.Filled.AdminPanelSettings
-                            )
-                        )
-                    }
-                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    tabs.forEach { (idx, label, icon) ->
+                    listOf(
+                        Triple(0, "Top Up", Icons.Filled.ShoppingBag),
+                        Triple(1, "Gift", Icons.Filled.CardGiftcard),
+                        Triple(2, "Perks", Icons.Filled.WorkspacePremium),
+                        Triple(3, "History", Icons.Filled.History)
+                    ).forEach { (idx, label, icon) ->
                         val active = selectedTab == idx
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 52.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(
                                     if (active) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.surfaceVariant
                                 )
                                 .clickable { selectedTab = idx }
-                                .padding(horizontal = 3.dp, vertical = 7.dp)
+                                .padding(horizontal = 6.dp, vertical = 8.dp)
                                 .testTag("wallet_tab_$idx"),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
@@ -420,16 +330,15 @@ fun WalletScreen(
                                 imageVector = icon,
                                 contentDescription = label,
                                 tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(modifier = Modifier.height(3.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -439,101 +348,30 @@ fun WalletScreen(
 
             when (selectedTab) {
                 0 -> {
-                    if (isOwnerAccount) {
-                        item(key = "owner_unlimited_banner") {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color(0xFFFFD54F).copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, Color(0xFFFFD54F).copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = "Owner Unlimited Credits Active",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                        Text(
-                                            text = "You have unlimited credits and full control to add, deduct, or approve user PKR requests.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Button(
-                                        onClick = { selectedTab = 4 },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.heightIn(min = 44.dp)
-                                    ) {
-                                        Text("Control", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item(key = "pkr_custom_topup_banner") {
+                    item(key = "play_billing_status") {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color(0xFF15803D).copy(alpha = 0.11f),
-                            border = BorderStroke(1.dp, Color(0xFF15803D).copy(alpha = 0.30f)),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Payments,
-                                    contentDescription = null,
-                                    tint = Color(0xFF15803D),
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "Pay in PKR (${pkrPaymentConfig.methodLabel})",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${pkrPaymentConfig.accountTitle} · ${pkrPaymentConfig.accountNumber}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                OutlinedButton(
-                                    onClick = { pkrCheckoutCredits = 200L },
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 44.dp)
-                                        .testTag("open_custom_pkr_button")
-                                ) {
-                                    Text("Custom PKR", fontWeight = FontWeight.Bold)
-                                }
-                            }
+                            Text(
+                                text = billingState.statusMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
                         }
                     }
 
                     items(MomiCreditCatalog.packages, key = { it.productId }) { pkg ->
-                        val pricePkr = pkrPaymentConfig.pricePkrForPackage(pkg)
-                        val pkrPriceLabel = MomiCreditCatalog.formatPkr(pricePkr)
+                        val priceLabel = billingState.localizedPrices[pkg.productId]
+                            ?: String.format(Locale.US, "$%.2f", pkg.fallbackPriceUsd)
                         val skuPublishedInPlay = pkg.productId in billingState.loadedProductIds
                         CreditPackCard(
                             pkg = pkg,
-                            pkrPriceLabel = pkrPriceLabel,
+                            priceLabel = priceLabel,
                             skuPublishedInPlay = skuPublishedInPlay,
                             isProcessing = isProcessing,
-                            onPayWithPkr = { pkrCheckoutCredits = pkg.credits },
                             onBuyWithPlay = { onBuyWithPlay(pkg) },
                             onSandboxTopUp = { onSandboxTopUp(pkg) }
                         )
@@ -560,14 +398,14 @@ fun WalletScreen(
                     } else {
                         items(otherCreators, key = { "gift_creator_${it.userId}" }) { creator ->
                             Card(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(12.dp),
+                                        .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     LumaAvatar(
@@ -575,7 +413,7 @@ fun WalletScreen(
                                         avatarKey = creator.avatarKey,
                                         avatarData = creator.avatarData,
                                         avatarUrl = creator.avatarUrl,
-                                        size = 44.dp
+                                        size = 46.dp
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -642,7 +480,7 @@ fun WalletScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .padding(end = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
                                         text = "Partner Boost & Perks Consent",
@@ -759,11 +597,11 @@ fun WalletScreen(
 
                     item(key = "perks_roadmap_banner") {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Filled.Stars,
@@ -789,7 +627,7 @@ fun WalletScreen(
 
                     items(MomiCreditCatalog.perks, key = { it.key }) { perk ->
                         val isUnlocked = perk.key in unlockedPerks
-                        val canAfford = isOwnerAccount || balance >= perk.creditsCost
+                        val canAfford = balance >= perk.creditsCost
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
@@ -874,11 +712,11 @@ fun WalletScreen(
                     }
                 }
 
-                3 -> {
+                else -> {
                     if (transactions.isEmpty()) {
                         item(key = "history_empty") {
                             Text(
-                                text = "No credit transactions yet. Submit a PKR top-up or play Arcade matches!",
+                                text = "No credit transactions yet. Top up credits or send a gift during a live stream!",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 24.dp)
@@ -890,30 +728,6 @@ fun WalletScreen(
                         }
                     }
                 }
-
-                4 -> {
-                    if (isOwnerAccount) {
-                        item(key = "admin_credit_control_panel") {
-                            AdminCreditControlPanel(
-                                currentUserId = currentUserId,
-                                ownerProfile = profile,
-                                ownerWallet = wallet,
-                                adminArcadeFeeTotal = adminArcadeFeeTotal,
-                                allCreators = allCreators,
-                                allWallets = adminAllWallets,
-                                allCreditTransactions = adminAllCreditTransactions,
-                                pkrConfig = pkrPaymentConfig,
-                                isProcessing = isProcessing,
-                                onRefreshAdminData = onRefreshAdminData,
-                                onAdjustUserCredits = onAdminAdjustCredits,
-                                onProcessPkrRequest = onAdminProcessPkrRequest,
-                                onSavePkrPaymentConfig = onSavePkrPaymentConfig
-                            )
-                        }
-                    }
-                }
-
-                else -> Unit
             }
         }
     }
@@ -949,10 +763,9 @@ private fun WalletStatChip(
 @Composable
 private fun CreditPackCard(
     pkg: CreditPackageOption,
-    pkrPriceLabel: String,
+    priceLabel: String,
     skuPublishedInPlay: Boolean,
     isProcessing: Boolean,
-    onPayWithPkr: () -> Unit,
     onBuyWithPlay: () -> Unit,
     onSandboxTopUp: () -> Unit
 ) {
@@ -989,11 +802,13 @@ private fun CreditPackCard(
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
-                        Text(
-                            text = "${pkg.credits} Credits · ${pkg.title}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "${pkg.credits} Credits · ${pkg.title}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         Text(
                             text = pkg.bonusLabel,
                             style = MaterialTheme.typography.bodySmall,
@@ -1002,10 +817,10 @@ private fun CreditPackCard(
                     }
                 }
                 Text(
-                    text = pkrPriceLabel,
+                    text = priceLabel,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF15803D)
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
 
@@ -1015,36 +830,20 @@ private fun CreditPackCard(
             ) {
                 Button(
                     enabled = !isProcessing,
-                    onClick = onPayWithPkr,
+                    onClick = onBuyWithPlay,
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF15803D),
-                        contentColor = Color.White
-                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp)
-                        .testTag("buy_pkr_${pkg.productId}")
+                        .testTag("buy_credits_${pkg.productId}")
                 ) {
                     Text(
-                        text = "Pay in PKR ($pkrPriceLabel)",
+                        text = if (skuPublishedInPlay) "Buy via Google Play ($priceLabel)"
+                        else "Google Play ($priceLabel)",
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 1
                     )
-                }
-
-                if (skuPublishedInPlay) {
-                    OutlinedButton(
-                        enabled = !isProcessing,
-                        onClick = onBuyWithPlay,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .heightIn(min = 44.dp)
-                            .testTag("buy_credits_${pkg.productId}")
-                    ) {
-                        Text("Play", fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
                 }
 
                 if (BuildConfig.DEBUG && !skuPublishedInPlay) {
@@ -1053,10 +852,11 @@ private fun CreditPackCard(
                         onClick = onSandboxTopUp,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
+                            .weight(1f)
                             .heightIn(min = 44.dp)
                             .testTag("sandbox_topup_${pkg.productId}")
                     ) {
-                        Text("Dev +${pkg.credits}", fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Dev Test +${pkg.credits}", fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
@@ -1069,75 +869,32 @@ private fun TransactionRowCard(
     currentUserId: String,
     tx: CreditTransaction
 ) {
-    val pkrMeta = tx.parsedPkrMeta
-    val adminMeta = tx.parsedAdminMeta
-    val isPkrTx = tx.paymentMethod == CreditTransaction.METHOD_PKR_TRANSFER || pkrMeta != null
-    val isPending = tx.isPkrPendingRequest
-    val isRejected = tx.isPkrRejected
-
-    val isInbound = when {
-        isPending || isRejected -> false
-        tx.type == CreditTransaction.TYPE_OWNER_GRANT && adminMeta != null ->
-            adminMeta.action != AdminCreditActionMode.DEDUCT
-        tx.type in setOf(
-            CreditTransaction.TYPE_TOP_UP,
-            CreditTransaction.TYPE_OWNER_GRANT,
-            CreditTransaction.TYPE_ARCADE_WIN,
-            CreditTransaction.TYPE_ARCADE_REFUND,
-            CreditTransaction.TYPE_ARCADE_FEE
-        ) -> true
-        tx.type == CreditTransaction.TYPE_GIFT -> tx.recipientUid == currentUserId
+    val isInbound = when (tx.type) {
+        CreditTransaction.TYPE_TOP_UP -> true
+        CreditTransaction.TYPE_OWNER_GRANT -> true
+        CreditTransaction.TYPE_GIFT -> tx.recipientUid == currentUserId
         else -> false
     }
-
-    val deltaText = when {
-        isPending -> "Pending"
-        isRejected -> "Rejected"
-        adminMeta?.action == AdminCreditActionMode.SET -> "Set ${adminMeta.resultingBalance} cr"
-        isInbound -> "+${tx.creditsAmount} cr"
-        else -> "-${tx.creditsAmount} cr"
-    }
-    val deltaColor = when {
-        isPending -> Color(0xFFD97706)
-        isRejected -> MaterialTheme.colorScheme.error
-        isInbound -> Color(0xFF16A34A)
-        else -> MaterialTheme.colorScheme.secondary
-    }
-
+    val deltaText = if (isInbound) "+${tx.creditsAmount} cr" else "-${tx.creditsAmount} cr"
+    val deltaColor = if (isInbound) Color(0xFF16A34A) else MaterialTheme.colorScheme.secondary
     val title = when (tx.type) {
-        CreditTransaction.TYPE_TOP_UP -> if (isPkrTx) {
-            "PKR Top-Up (${MomiCreditCatalog.formatPkr(tx.effectivePricePkr)} · ${tx.creditsAmount} cr)"
-        } else {
-            "Credit Top-Up (${tx.creditsAmount} cr)"
-        }
+        CreditTransaction.TYPE_TOP_UP -> "Credit Top-Up (${tx.creditsAmount} cr)"
         CreditTransaction.TYPE_GIFT -> if (isInbound) {
             "Gift ${tx.giftName ?: "Gift"} from @${tx.senderUsername}"
         } else {
             "Sent ${tx.giftName ?: "Gift"} to @${tx.recipientUsername}"
         }
         CreditTransaction.TYPE_POST_BOOST -> "Post Boost Activated"
-        CreditTransaction.TYPE_ARCADE_STAKE -> "Arcade Match Stake (Room ${tx.paymentRef.orEmpty()})"
-        CreditTransaction.TYPE_ARCADE_WIN -> "Arcade Match Winnings (Room ${tx.paymentRef.orEmpty()})"
-        CreditTransaction.TYPE_ARCADE_FEE -> "5% Admin Match Fee (Room ${tx.paymentRef.orEmpty()})"
-        CreditTransaction.TYPE_ARCADE_REFUND -> "Arcade Room Refund (Room ${tx.paymentRef.orEmpty()})"
         CreditTransaction.TYPE_OWNER_GRANT -> {
             val perkName = tx.perkKey?.let { MomiCreditCatalog.perkByKey(it) }?.title
-            when {
-                perkName != null -> "Owner Grant · $perkName"
-                adminMeta != null -> "Admin ${adminMeta.action.label}" +
-                    if (adminMeta.note.isNotBlank()) " · ${adminMeta.note}" else ""
-                else -> "Owner Bonus Credits"
-            }
+            if (perkName != null) "Owner Grant · $perkName" else "Owner Bonus Credits"
         }
         else -> "Perk Unlocked (${tx.perkKey ?: "Perk"})"
     }
-
-    val methodLabel = when {
-        isPkrTx && pkrMeta != null -> "${pkrMeta.channel} · TID: ${pkrMeta.transactionId}"
-        tx.paymentMethod == CreditTransaction.METHOD_PKR_TRANSFER -> "PKR Transfer"
-        tx.paymentMethod == CreditTransaction.METHOD_GOOGLE_PLAY -> "Google Play"
-        tx.paymentMethod == CreditTransaction.METHOD_DEBUG_SANDBOX -> "Dev Sandbox"
-        tx.paymentMethod == CreditTransaction.METHOD_OWNER_ADMIN -> "Admin Control"
+    val methodLabel = when (tx.paymentMethod) {
+        CreditTransaction.METHOD_GOOGLE_PLAY -> "Google Play"
+        CreditTransaction.METHOD_DEBUG_SANDBOX -> "Dev Sandbox"
+        CreditTransaction.METHOD_OWNER_ADMIN -> "Momi Owner"
         else -> "Momi Credits"
     }
 
@@ -1163,9 +920,7 @@ private fun TransactionRowCard(
                 Text(
                     text = "$methodLabel · ${MediaAssets.formatRelativeTime(tx.createdAt)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
