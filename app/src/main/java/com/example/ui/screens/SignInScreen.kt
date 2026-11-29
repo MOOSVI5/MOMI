@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onEmailPasswordAuthClicked
+import com.example.auth.onForgotPasswordClicked
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.onResendEmailOtpClicked
 import com.example.auth.onSendWhatsAppOtpClicked
@@ -689,6 +690,30 @@ fun SignInScreen(
                                     text = if (isSignUpMode) "Create Momi Account" else "Sign In with Email",
                                     fontWeight = FontWeight.SemiBold
                                 )
+                            }
+
+                            if (!isSignUpMode) {
+                                TextButton(
+                                    onClick = {
+                                        errorMessage = null
+                                        infoMessage = null
+                                        onForgotPasswordClicked(
+                                            email = emailInput,
+                                            onSuccess = { msg -> infoMessage = msg },
+                                            onError = { err -> errorMessage = err },
+                                            scope = coroutineScope
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .testTag("forgot_password_button")
+                                ) {
+                                    Text(
+                                        text = "Forgot Password?",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
 
                             TextButton(

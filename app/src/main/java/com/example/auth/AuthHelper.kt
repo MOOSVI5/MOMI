@@ -336,3 +336,22 @@ fun signOut(
         }
     }
 }
+
+fun onForgotPasswordClicked(
+    email: String,
+    onSuccess: (String) -> Unit,
+    onError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    val client = MomiSupabaseClient()
+    scope.launch {
+        client.resetPasswordForEmail(email)
+            .onSuccess {
+                onSuccess("Password reset instructions sent to $email. Please check your inbox.")
+            }
+            .onFailure { err ->
+                onError(err.localizedMessage ?: "Could not send password reset email.")
+            }
+    }
+}
+

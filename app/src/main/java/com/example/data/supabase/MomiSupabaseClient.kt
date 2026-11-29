@@ -1152,6 +1152,36 @@ class MomiSupabaseClient(
         }
     }
 
+    suspend fun resetPasswordForEmail(email: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) {
+            return@withContext Result.failure(IllegalStateException("Supabase is not configured yet."))
+        }
+        val cleanEmail = MomiSupabaseSchema.normalizeEmail(email)
+        if (!MomiSupabaseSchema.isValidEmailAddress(cleanEmail)) {
+            return@withContext Result.failure(IllegalArgumentException("Please enter a valid email address."))
+        }
+        val payload = MomiSupabaseSchema.toJsonString(
+            linkedMapOf("email" to cleanEmail)
+        )
+        val request = Request.Builder()
+            .url("$baseUrl/auth/v1/recover")
+            .header("apikey", anonKey)
+            .header("Content-Type", "application/json")
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val detail = extractSupabaseAuthError(rawBody, "Password reset request failed (HTTP ${response.code})")
+                    error(detail)
+                }
+                Unit
+            }
+        }
+    }
+
     suspend fun verifyEmailSignupOtp(
         email: String,
         otpCode: String,
