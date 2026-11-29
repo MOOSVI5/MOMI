@@ -324,7 +324,9 @@ private fun AppNavigation(
                             currentUserId = uid,
                             initialDisplayName = session.displayName,
                             initialEmail = session.email,
-                            initialPhone = session.phone
+                            initialPhone = session.phone,
+                            initialAvatarUrl = session.avatarUrl,
+                            applicationContext = context.applicationContext
                         )
                     }
                 }
@@ -424,6 +426,7 @@ private fun LumaApp(
     val monetizationConfig by viewModel.monetizationConfig.collectAsStateWithLifecycle()
     val isProcessingWalletAction by viewModel.isProcessingWalletAction.collectAsStateWithLifecycle()
     val arcadeLeaderboard by viewModel.arcadeLeaderboard.collectAsStateWithLifecycle()
+    val ludoLeaderboard by viewModel.ludoLeaderboard.collectAsStateWithLifecycle()
     val adminArcadeFeeTotal by viewModel.adminArcadeFeeTotal.collectAsStateWithLifecycle()
     val pendingAutoJoin by viewModel.pendingRoomCodeToAutoJoin.collectAsStateWithLifecycle()
     val pages by viewModel.pages.collectAsStateWithLifecycle()
@@ -889,6 +892,7 @@ private fun LumaApp(
                                 isAdminViewActive = isAdminViewActive,
                                 monetizationConfig = monetizationConfig,
                                 isFeedLoading = isFeedLoading,
+                                onRetrySync = { viewModel.syncFeedNow() },
                                 dismissedAnnouncementId = dismissedAnnouncementId.orEmpty(),
                                 onDismissAnnouncement = viewModel::dismissInAppAnnouncement,
                                 onBoostPost = { post -> pendingBoostPost = post },
@@ -1719,6 +1723,9 @@ private fun LumaApp(
                         }
 
                         composable(LumaRoutes.LUDO_GAME) {
+                            LaunchedEffect(Unit) {
+                                viewModel.refreshLudoLeaderboard()
+                            }
                             val activeRoom by viewModel.activeGameRoom.collectAsStateWithLifecycle()
                             val realtimeStatus by viewModel.gameRealtimeStatus.collectAsStateWithLifecycle()
                             val isRoomBusy by viewModel.isGameRoomBusy.collectAsStateWithLifecycle()
@@ -1752,7 +1759,11 @@ private fun LumaApp(
                                 onOpenWallet = { navController.navigate(LumaRoutes.WALLET) },
                                 onInviteCreator = { creator, code, stake ->
                                     viewModel.sendArcadeInviteToCreator(creator, GameType.LUDO, code, stake)
-                                }
+                                },
+                                currentUserKey = viewModel.currentUserId,
+                                leaderboard = ludoLeaderboard,
+                                onRefreshLeaderboard = viewModel::refreshLudoLeaderboard,
+                                onMatchCompleted = viewModel::recordLudoMatchCompleted
                             )
                         }
 

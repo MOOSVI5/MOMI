@@ -100,6 +100,8 @@ class MomiViewModel(
     private val initialDisplayName: String?,
     private val initialEmail: String?,
     private val initialPhone: String? = null,
+    private val initialAvatarUrl: String? = null,
+    applicationContext: Context? = null,
     private val aiAssistantRepository: MomiAiAssistantRepository = MomiAiAssistantRepository()
 ) : ViewModel() {
 
@@ -255,6 +257,9 @@ class MomiViewModel(
     private val _arcadeLeaderboard = MutableStateFlow<List<ArcadeLeaderboardEntry>>(emptyList())
     val arcadeLeaderboard: StateFlow<List<ArcadeLeaderboardEntry>> = _arcadeLeaderboard.asStateFlow()
 
+    private val _ludoLeaderboard = MutableStateFlow<List<ArcadeLeaderboardEntry>>(emptyList())
+    val ludoLeaderboard: StateFlow<List<ArcadeLeaderboardEntry>> = _ludoLeaderboard.asStateFlow()
+
     private val _adminArcadeFeeTotal = MutableStateFlow(0L)
     val adminArcadeFeeTotal: StateFlow<Long> = _adminArcadeFeeTotal.asStateFlow()
 
@@ -280,11 +285,15 @@ class MomiViewModel(
     private val pendingCreatedStories = ConcurrentHashMap<String, Pair<Story, Long>>()
     private val pendingDeletedPostIds = ConcurrentHashMap<String, Long>()
     @Volatile private var pendingProfileOverride: Pair<UserProfile, Long>? = null
+    @Volatile private var avatarExplicitlyRemoved: Boolean = false
     @Volatile private var lastSavedProfileJson: String? = null
     @Volatile private var lastSavedFeedPostsSig: String? = null
     private val recordedPostViewIds = mutableSetOf<String>()
 
     init {
+        if (applicationContext != null) {
+            loadAppearance(applicationContext)
+        }
         viewModelScope.launch {
             if (supabaseClient.isConfigured()) {
                 // Ensure session JWT is fresh before opening Realtime WebSocket on cold start
@@ -295,6 +304,7 @@ class MomiViewModel(
                 launch {
                     refreshFromSupabase(forceEnsureProfile = true)
                     refreshArcadeLeaderboard()
+                    refreshLudoLeaderboard()
                 }
 
                 launch {
@@ -432,6 +442,7 @@ class MomiViewModel(
                 viewModelScope.launch {
                     supabaseClient.fetchUserWallet(currentUserId)?.let { supaWallet.value = it }
                     refreshArcadeLeaderboard()
+                    refreshLudoLeaderboard()
                 }
             }
         } else {
@@ -507,6 +518,86 @@ class MomiViewModel(
                 supabaseClient.fetchAdminArcadeFeesTotal().onSuccess { total ->
                     _adminArcadeFeeTotal.value = total
                 }
+            }
+        }
+    }
+
+    fun refreshLudoLeaderboard() {
+        if (!supabaseClient.isConfigured()) return
+        viewModelScope.launch {
+            supabaseClient.fetchLudoLeaderboard(25).onSuccess { remoteList ->
+                val merged = com.example.data.model.LudoLeaderboardStore.merge(
+                    local = _ludoLeaderboard.value,
+                    remote = remoteList
+                )
+                _ludoLeaderboard.value = merged
+                cachedAppContext?.let { ctx ->
+                    withContext(Dispatchers.IO) {
+                        AppearancePrefs.saveLudoLeaderboardJson(
+                            ctx,
+                            com.example.data.model.LudoLeaderboardStore.serialize(merged)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun recordLudoMatchCompleted(
+        mode: com.example.data.model.GamePlayMode,
+        winnerSlot: Int,
+        p1Name: String,
+        p2Name: String,
+        payoutCredits: Long
+    ) {
+        if (winnerSlot !in 1..2) return
+        val room = _activeGameRoom.value
+        val p1Key = when (mode) {
+            com.example.data.model.GamePlayMode.ONLINE ->
+                room?.player1Uid?.takeIf { it.isNotBlank() } ?: p1Name.trim().lowercase()
+            com.example.data.model.GamePlayMode.VS_COMPUTER ->
+                currentUserId.ifBlank { p1Name.trim().lowercase() }
+            com.example.data.model.GamePlayMode.SAME_DEVICE ->
+                currentUserId.ifBlank { p1Name.trim().lowercase() }
+        }
+        val p2Key = when (mode) {
+            com.example.data.model.GamePlayMode.ONLINE ->
+                room?.player2Uid?.takeIf { it.isNotBlank() } ?: p2Name.trim().lowercase()
+            com.example.data.model.GamePlayMode.VS_COMPUTER ->
+                "momi_bot_ai"
+            com.example.data.model.GamePlayMode.SAME_DEVICE ->
+                "local_${p2Name.trim().lowercase().ifBlank { "blue" }}"
+        }
+        val winnerKey = if (winnerSlot == 1) p1Key else p2Key
+        val winnerName = if (winnerSlot == 1) p1Name else p2Name
+        val loserKey = if (winnerSlot == 1) p2Key else p1Key
+        val loserName = if (winnerSlot == 1) p2Name else p1Name
+
+        val updated = com.example.data.model.LudoLeaderboardStore.recordMatch(
+            existing = _ludoLeaderboard.value,
+            winnerKey = winnerKey,
+            winnerName = winnerName,
+            loserKey = loserKey,
+            loserName = loserName,
+            creditsWon = payoutCredits
+        )
+        _ludoLeaderboard.value = updated
+        cachedAppContext?.let { ctx ->
+            AppearancePrefs.saveLudoLeaderboardJson(
+                ctx,
+                com.example.data.model.LudoLeaderboardStore.serialize(updated)
+            )
+        }
+
+        if (supabaseClient.isConfigured()) {
+            viewModelScope.launch {
+                supabaseClient.recordLudoMatchStats(
+                    winnerKey = winnerKey,
+                    winnerName = winnerName,
+                    loserKey = loserKey,
+                    loserName = loserName,
+                    creditsWon = payoutCredits
+                )
             }
         }
     }
@@ -737,20 +828,35 @@ class MomiViewModel(
         val parsed = event.recordJson?.let { supabaseClient.parseProfileRecord(it) } ?: return
         val overrideProf = pendingProfileOverride?.first
         if (overrideProf != null && overrideProf.userId == parsed.userId) return
+        val existingKnown = supaProfiles.value.firstOrNull { it.userId == parsed.userId }
+            ?: if (parsed.userId == currentUserId) cachedProfile.value else null
+        val isOwn = parsed.userId == currentUserId
+        val safeParsed = ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+            remote = parsed,
+            previousLocal = existingKnown,
+            fallbackAvatarUrl = if (isOwn) initialAvatarUrl else null,
+            cleanEmail = if (isOwn) initialEmail else null,
+            cleanPhone = if (isOwn) initialPhone else null,
+            avatarExplicitlyRemoved = if (isOwn) avatarExplicitlyRemoved else false
+        )
         supaProfiles.update { current ->
-            val idx = current.indexOfFirst { it.userId == parsed.userId }
+            val idx = current.indexOfFirst { it.userId == safeParsed.userId }
             if (idx >= 0) {
-                current.toMutableList().apply { set(idx, parsed) }
+                current.toMutableList().apply { set(idx, safeParsed) }
             } else {
-                listOf(parsed) + current
+                listOf(safeParsed) + current
             }
         }
         cachedProfiles.value = supaProfiles.value
-        if (parsed.userId == currentUserId) {
-            cachedProfile.value = parsed.copy(
-                email = parsed.email.ifBlank { initialEmail.orEmpty() },
-                phone = parsed.phone.ifBlank { initialPhone.orEmpty() }
-            )
+        if (isOwn) {
+            cachedProfile.value = safeParsed
+            cachedAppContext?.let { ctx ->
+                val profJson = serializeProfileToJson(safeParsed)
+                if (profJson != lastSavedProfileJson) {
+                    AppearancePrefs.saveCachedProfileJson(ctx, currentUserId, profJson)
+                    lastSavedProfileJson = profJson
+                }
+            }
         }
     }
 
@@ -1906,7 +2012,14 @@ class MomiViewModel(
         if (isOwnerAccount) {
             _adminViewEnabled.value = AppearancePrefs.loadAdminViewMode(appCtx)
         }
+        avatarExplicitlyRemoved = AppearancePrefs.isAvatarExplicitlyRemoved(appCtx, currentUserId)
         restoreLocalCaches(appCtx)
+    }
+
+    fun syncFeedNow() {
+        viewModelScope.launch {
+            refreshFromSupabase(forceEnsureProfile = true)
+        }
     }
 
     fun setThemePreference(context: android.content.Context, preference: ThemePreference) {
@@ -2439,6 +2552,14 @@ class MomiViewModel(
             pendingDeletedPostIds[postId] = System.currentTimeMillis() + MUTATION_PROTECTION_MS
             pendingCreatedPosts.remove(postId)
             supaPosts.update { list -> list.filterNot { it.id == postId } }
+            cachedRawPosts.update { list -> list.filterNot { it.id == postId } }
+            cachedAppContext?.let { ctx ->
+                withContext(Dispatchers.IO) {
+                    val top25 = cachedRawPosts.value.take(25)
+                    AppearancePrefs.saveCachedFeedPostsJson(ctx, serializePostsToJson(top25))
+                    lastSavedFeedPostsSig = null
+                }
+            }
             supabaseBackend.deletePost(postId)
                 .onFailure {
                     pendingDeletedPostIds.remove(postId)
@@ -2535,6 +2656,11 @@ class MomiViewModel(
                 null
             }
 
+            avatarExplicitlyRemoved = removeAvatar
+            cachedAppContext?.let { ctx ->
+                AppearancePrefs.setAvatarExplicitlyRemoved(ctx, currentUserId, removeAvatar)
+            }
+
             val finalProfile = optimistic.copy(
                 avatarUrl = when {
                     removeAvatar -> null
@@ -2550,17 +2676,25 @@ class MomiViewModel(
             pendingProfileOverride = finalProfile to (System.currentTimeMillis() + MUTATION_PROTECTION_MS)
             applyLocalProfileSnapshot(finalProfile)
 
+            if (hasPickedAvatar && !uploadedAvatar.isNullOrBlank()) {
+                MomiSupabaseClient.activeSession?.let { activeSess ->
+                    MomiSupabaseClient.setActiveSessionAndPersist(activeSess.copy(avatarUrl = uploadedAvatar))
+                }
+            }
+
             supabaseBackend.upsertProfile(finalProfile)
                 .onSuccess {
                     val remoteConfirmed = withContext(Dispatchers.IO) {
                         supabaseClient.fetchProfileByUserId(finalProfile.userId)
                     }
                     val confirmed = if (remoteConfirmed != null) {
-                        remoteConfirmed.copy(
-                            email = remoteConfirmed.email.ifBlank { finalProfile.email },
-                            phone = remoteConfirmed.phone.ifBlank { finalProfile.phone },
-                            avatarUrl = if (removeAvatar) null else (remoteConfirmed.avatarUrl ?: finalProfile.avatarUrl),
-                            avatarData = if (removeAvatar) null else (remoteConfirmed.avatarData ?: finalProfile.avatarData)
+                        ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+                            remote = remoteConfirmed,
+                            previousLocal = finalProfile,
+                            fallbackAvatarUrl = if (removeAvatar) null else initialAvatarUrl,
+                            cleanEmail = finalProfile.email,
+                            cleanPhone = finalProfile.phone,
+                            avatarExplicitlyRemoved = removeAvatar
                         )
                     } else {
                         finalProfile
@@ -2568,10 +2702,16 @@ class MomiViewModel(
                     pendingProfileOverride = confirmed to (System.currentTimeMillis() + 3_000L)
                     applyLocalProfileSnapshot(confirmed)
                     launch { refreshFromSupabase(forceEnsureProfile = false) }
-                    _statusNotice.value = "Profile saved!"
+                    _statusNotice.value = if (hasPickedAvatar && uploadedAvatar == null) {
+                        "Profile saved (avatar backed up in database)."
+                    } else {
+                        "Profile saved!"
+                    }
                 }
                 .onFailure {
                     pendingProfileOverride = null
+                    avatarExplicitlyRemoved = previousProfile.avatarUrl.isNullOrBlank() && previousProfile.avatarData.isNullOrBlank() &&
+                        (cachedAppContext?.let { ctx -> AppearancePrefs.isAvatarExplicitlyRemoved(ctx, currentUserId) } ?: false)
                     applyLocalProfileSnapshot(previousProfile)
                     _errorMessage.value = unwrapErrorMessage(it, "Could not update profile")
                 }
@@ -4643,23 +4783,52 @@ class MomiViewModel(
                 }
 
                 if (bundle.profiles.isNotEmpty()) {
+                    val prevLocalOwn = cachedProfile.value ?: supaProfiles.value.firstOrNull { it.userId == currentUserId }
                     val overrideProf = pendingProfileOverride?.first
+                    val cleanEmail = initialEmail?.trim()?.takeIf { it.isNotBlank() }
+                    val cleanPhone = MomiSupabaseSchema.normalizePhoneE164(initialPhone).takeIf { it.isNotBlank() }
                     val mergedProfiles = if (overrideProf != null) {
                         listOf(overrideProf) + bundle.profiles.filterNot { it.userId == overrideProf.userId }
                     } else {
-                        bundle.profiles
+                        bundle.profiles.map { prof ->
+                            val isOwn = prof.userId == currentUserId ||
+                                (cleanEmail != null && prof.email.equals(cleanEmail, ignoreCase = true)) ||
+                                (cleanPhone != null && MomiSupabaseSchema.normalizePhoneE164(prof.phone) == cleanPhone)
+                            if (isOwn) {
+                                ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+                                    remote = prof,
+                                    previousLocal = prevLocalOwn,
+                                    fallbackAvatarUrl = initialAvatarUrl,
+                                    cleanEmail = cleanEmail,
+                                    cleanPhone = cleanPhone,
+                                    avatarExplicitlyRemoved = avatarExplicitlyRemoved
+                                )
+                            } else {
+                                val prevOther = supaProfiles.value.firstOrNull { it.userId == prof.userId }
+                                ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+                                    remote = prof,
+                                    previousLocal = prevOther,
+                                    fallbackAvatarUrl = null,
+                                    cleanEmail = null,
+                                    cleanPhone = null,
+                                    avatarExplicitlyRemoved = false
+                                )
+                            }
+                        }
                     }
                     supaProfiles.value = mergedProfiles
                     cachedProfiles.value = mergedProfiles
-                    val cleanEmail = initialEmail?.trim()?.takeIf { it.isNotBlank() }
-                    val cleanPhone = MomiSupabaseSchema.normalizePhoneE164(initialPhone).takeIf { it.isNotBlank() }
                     val ownRemote = mergedProfiles.firstOrNull { it.userId == currentUserId }
                         ?: if (cleanEmail != null) mergedProfiles.firstOrNull { it.email.equals(cleanEmail, ignoreCase = true) } else null
                         ?: if (cleanPhone != null) mergedProfiles.firstOrNull { MomiSupabaseSchema.normalizePhoneE164(it.phone) == cleanPhone } else null
                     if (ownRemote != null) {
-                        val hydratedOwn = ownRemote.copy(
-                            email = ownRemote.email.ifBlank { cleanEmail.orEmpty() },
-                            phone = ownRemote.phone.ifBlank { cleanPhone.orEmpty() }
+                        val hydratedOwn = ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+                            remote = ownRemote,
+                            previousLocal = prevLocalOwn,
+                            fallbackAvatarUrl = initialAvatarUrl,
+                            cleanEmail = cleanEmail,
+                            cleanPhone = cleanPhone,
+                            avatarExplicitlyRemoved = avatarExplicitlyRemoved
                         )
                         cachedProfile.value = hydratedOwn
                         cachedAppContext?.let { ctx ->
@@ -4674,39 +4843,48 @@ class MomiViewModel(
                     }
                 }
 
-                val mergedPosts = buildList {
-                    val serverIds = bundle.posts.map { it.id }.toSet()
-                    pendingCreatedPosts.values.forEach { (pendingPost, _) ->
-                        if (pendingPost.id !in serverIds && !pendingDeletedPostIds.containsKey(pendingPost.id)) {
-                            add(pendingPost)
-                        }
-                    }
-                    bundle.posts.forEach { post ->
-                        if (!pendingDeletedPostIds.containsKey(post.id)) {
-                            val minV = pendingMinViews[post.id]?.first ?: 0L
-                            val minL = pendingMinLikes[post.id]?.first ?: 0L
-                            add(
-                                post.copy(
-                                    viewsCount = maxOf(post.viewsCount, minV),
-                                    likesCount = maxOf(post.likesCount, minL)
-                                )
-                            )
-                        }
-                    }
-                }
-                supaPosts.value = mergedPosts
-                cachedRawPosts.value = mergedPosts
-                cachedAppContext?.let { ctx ->
-                    if (mergedPosts.isNotEmpty()) {
-                        val top25 = mergedPosts.take(25)
-                        val sig = top25.joinToString("|") {
-                            "${it.id}:${it.likesCount}:${it.commentsCount}:${it.viewsCount}:${it.caption.hashCode()}"
-                        }
-                        if (sig != lastSavedFeedPostsSig) {
-                            withContext(Dispatchers.IO) {
-                                AppearancePrefs.saveCachedFeedPostsJson(ctx, serializePostsToJson(top25))
+                val existingFeedPosts = supaPosts.value.ifEmpty { cachedRawPosts.value }
+                val preserveExistingPosts = ProfileLocalCacheCodec.shouldPreserveCachedPostsOnSync(
+                    incomingPosts = bundle.posts,
+                    incomingProfiles = bundle.profiles,
+                    failedTables = failed,
+                    existingPosts = existingFeedPosts
+                )
+                if (!preserveExistingPosts) {
+                    val mergedPosts = buildList {
+                        val serverIds = bundle.posts.map { it.id }.toSet()
+                        pendingCreatedPosts.values.forEach { (pendingPost, _) ->
+                            if (pendingPost.id !in serverIds && !pendingDeletedPostIds.containsKey(pendingPost.id)) {
+                                add(pendingPost)
                             }
-                            lastSavedFeedPostsSig = sig
+                        }
+                        bundle.posts.forEach { post ->
+                            if (!pendingDeletedPostIds.containsKey(post.id)) {
+                                val minV = pendingMinViews[post.id]?.first ?: 0L
+                                val minL = pendingMinLikes[post.id]?.first ?: 0L
+                                add(
+                                    post.copy(
+                                        viewsCount = maxOf(post.viewsCount, minV),
+                                        likesCount = maxOf(post.likesCount, minL)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    supaPosts.value = mergedPosts
+                    cachedRawPosts.value = mergedPosts
+                    cachedAppContext?.let { ctx ->
+                        if (mergedPosts.isNotEmpty()) {
+                            val top25 = mergedPosts.take(25)
+                            val sig = top25.joinToString("|") {
+                                "${it.id}:${it.likesCount}:${it.commentsCount}:${it.viewsCount}:${it.caption.hashCode()}"
+                            }
+                            if (sig != lastSavedFeedPostsSig) {
+                                withContext(Dispatchers.IO) {
+                                    AppearancePrefs.saveCachedFeedPostsJson(ctx, serializePostsToJson(top25))
+                                }
+                                lastSavedFeedPostsSig = sig
+                            }
                         }
                     }
                 }
@@ -4885,18 +5063,27 @@ class MomiViewModel(
             email = cleanEmail,
             phone = cleanPhone,
             displayName = fallbackName.take(80),
-            avatarKey = MediaAssets.avatarKeyForUid(currentUserId)
+            avatarKey = MediaAssets.avatarKeyForUid(currentUserId),
+            avatarUrl = if (avatarExplicitlyRemoved) null else initialAvatarUrl?.takeIf { it.isNotBlank() }
         )
     }
 
     private fun restoreLocalCaches(context: Context) {
         AppearancePrefs.loadCachedProfileJson(context, currentUserId)?.let { jsonStr ->
             parseProfileFromJson(jsonStr)?.let { cachedProf ->
+                val safeProf = ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+                    remote = cachedProf,
+                    previousLocal = cachedProfile.value,
+                    fallbackAvatarUrl = initialAvatarUrl,
+                    cleanEmail = initialEmail,
+                    cleanPhone = initialPhone,
+                    avatarExplicitlyRemoved = avatarExplicitlyRemoved
+                )
                 if (cachedProfile.value == null) {
-                    cachedProfile.value = cachedProf
+                    cachedProfile.value = safeProf
                 }
-                if (supaProfiles.value.none { it.userId == cachedProf.userId }) {
-                    supaProfiles.update { listOf(cachedProf) + it }
+                if (supaProfiles.value.none { it.userId == safeProf.userId }) {
+                    supaProfiles.update { listOf(safeProf) + it }
                 }
             }
         }
@@ -4907,6 +5094,15 @@ class MomiViewModel(
                 if (supaPosts.value.isEmpty()) {
                     supaPosts.value = restoredPosts
                 }
+            }
+        }
+        AppearancePrefs.loadLudoLeaderboardJson(context)?.let { jsonStr ->
+            val restoredLudo = com.example.data.model.LudoLeaderboardStore.parse(jsonStr)
+            if (restoredLudo.isNotEmpty()) {
+                _ludoLeaderboard.value = com.example.data.model.LudoLeaderboardStore.merge(
+                    local = _ludoLeaderboard.value,
+                    remote = restoredLudo
+                )
             }
         }
     }
@@ -5097,4 +5293,59 @@ internal object ProfileLocalCacheCodec {
             partnerConsent = o.optBoolean("partnerConsent", false)
         )
     }.getOrNull()
+
+    fun mergeRemoteProfilePreservingDp(
+        remote: UserProfile,
+        previousLocal: UserProfile?,
+        fallbackAvatarUrl: String?,
+        cleanEmail: String?,
+        cleanPhone: String?,
+        avatarExplicitlyRemoved: Boolean
+    ): UserProfile {
+        val emailResolved = remote.email.ifBlank {
+            previousLocal?.email.orEmpty().ifBlank { cleanEmail.orEmpty() }
+        }
+        val phoneResolved = remote.phone.ifBlank {
+            previousLocal?.phone.orEmpty().ifBlank { cleanPhone.orEmpty() }
+        }
+        if (avatarExplicitlyRemoved) {
+            return remote.copy(
+                email = emailResolved,
+                phone = phoneResolved,
+                avatarUrl = null,
+                avatarData = null
+            )
+        }
+        val remoteUrl = remote.avatarUrl?.takeIf { it.isNotBlank() }
+        val remoteData = remote.avatarData?.takeIf { it.isNotBlank() }
+        val prevUrl = previousLocal?.avatarUrl?.takeIf { it.isNotBlank() }
+        val prevData = previousLocal?.avatarData?.takeIf { it.isNotBlank() }
+        val resolvedUrl = remoteUrl ?: prevUrl
+        val resolvedData = remoteData ?: prevData
+        val finalUrl = if (resolvedUrl == null && resolvedData == null) {
+            fallbackAvatarUrl?.takeIf { it.isNotBlank() }
+        } else {
+            resolvedUrl
+        }
+        return remote.copy(
+            email = emailResolved,
+            phone = phoneResolved,
+            avatarUrl = finalUrl,
+            avatarData = resolvedData
+        )
+    }
+
+    fun shouldPreserveCachedPostsOnSync(
+        incomingPosts: List<Post>,
+        incomingProfiles: List<UserProfile>,
+        failedTables: Set<String>,
+        existingPosts: List<Post>
+    ): Boolean {
+        if ("posts" in failedTables) return true
+        // PostgREST returns 200 [] under RLS if auth downgraded silently: both posts & profiles come back empty
+        if (incomingPosts.isEmpty() && incomingProfiles.isEmpty() && existingPosts.isNotEmpty()) {
+            return true
+        }
+        return false
+    }
 }

@@ -43,6 +43,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -110,6 +111,7 @@ fun HomeScreen(
     onDeletePost: (Post) -> Unit,
     onReportPost: (Post) -> Unit = {},
     isFeedLoading: Boolean = false,
+    onRetrySync: () -> Unit = {},
     isAdminViewActive: Boolean = false,
     monetizationConfig: AdMonetizationConfig = AdMonetizationConfig(),
     dismissedAnnouncementId: String = "",
@@ -722,6 +724,18 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (feedFilter == "For You") {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            OutlinedButton(
+                                onClick = onRetrySync,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_empty_refresh_button")
+                            ) {
+                                Text("Sync Feed", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             } else {

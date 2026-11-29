@@ -45,13 +45,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import com.example.data.model.ArcadeEconomy
 import com.example.data.model.ArcadeLeaderboardEntry
 import com.example.data.model.UserWallet
@@ -605,76 +616,150 @@ private fun LudoPreviewArtwork(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val gridSize = minOf(w, h) * 0.78f
-        val left = w * 0.56f
-        val top = (h - gridSize) / 2f
+        val boardSize = minOf(w, h) * 0.84f
+        val left = w * 0.52f
+        val top = (h - boardSize) / 2f
 
-        // Mini Ludo board glow
+        // Walnut + gold bezel frame
         drawRoundRect(
-            color = Color(0xFF1F2038),
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF4B2B1D), Color(0xFF23150F)),
+                start = Offset(left, top),
+                end = Offset(left + boardSize, top + boardSize)
+            ),
+            topLeft = Offset(left - 5f, top - 5f),
+            size = Size(boardSize + 10f, boardSize + 10f),
+            cornerRadius = CornerRadius(18f, 18f)
+        )
+        drawRoundRect(
+            color = GamesColors.Gold.copy(alpha = 0.65f),
+            topLeft = Offset(left - 5f, top - 5f),
+            size = Size(boardSize + 10f, boardSize + 10f),
+            cornerRadius = CornerRadius(18f, 18f),
+            style = Stroke(width = 1.6f)
+        )
+
+        // Warm ivory board surface
+        drawRoundRect(
+            color = Color(0xFFF2ECE0),
             topLeft = Offset(left, top),
-            size = Size(gridSize, gridSize),
+            size = Size(boardSize, boardSize),
             cornerRadius = CornerRadius(14f, 14f)
         )
-        val cell = gridSize / 5f
-        // Red quadrant
+
+        val cell = boardSize / 7f
+        // Subtle track cell grid lines
+        for (i in 1..6) {
+            drawLine(
+                color = Color(0xFFD5CBB8),
+                start = Offset(left + cell * i, top),
+                end = Offset(left + cell * i, top + boardSize),
+                strokeWidth = 1f
+            )
+            drawLine(
+                color = Color(0xFFD5CBB8),
+                start = Offset(left, top + cell * i),
+                end = Offset(left + boardSize, top + cell * i),
+                strokeWidth = 1f
+            )
+        }
+
+        // Red Base (Top-Left) with cream courtyard
         drawRoundRect(
-            color = GamesColors.PlayerRed.copy(alpha = 0.85f),
-            topLeft = Offset(left + 4f, top + 4f),
-            size = Size(cell * 2f - 4f, cell * 2f - 4f),
+            color = Color(0xFFD62839),
+            topLeft = Offset(left + 2f, top + 2f),
+            size = Size(cell * 2.7f, cell * 2.7f),
             cornerRadius = CornerRadius(10f, 10f)
         )
-        // Blue quadrant
         drawRoundRect(
-            color = GamesColors.PlayerBlue.copy(alpha = 0.85f),
-            topLeft = Offset(left + cell * 3f, top + cell * 3f),
-            size = Size(cell * 2f - 4f, cell * 2f - 4f),
-            cornerRadius = CornerRadius(10f, 10f)
-        )
-        // Gold star center
-        drawRoundRect(
-            color = GamesColors.Gold,
-            topLeft = Offset(left + cell * 2f, top + cell * 2f),
-            size = Size(cell, cell),
-            cornerRadius = CornerRadius(6f, 6f)
-        )
-        // Tokens
-        drawCircle(
-            color = Color.White,
-            radius = cell * 0.36f,
-            center = Offset(left + cell * 1f, top + cell * 1f)
-        )
-        drawCircle(
-            color = GamesColors.PlayerRed,
-            radius = cell * 0.25f,
-            center = Offset(left + cell * 1f, top + cell * 1f)
-        )
-        drawCircle(
-            color = Color.White,
-            radius = cell * 0.36f,
-            center = Offset(left + cell * 4f, top + cell * 4f)
-        )
-        drawCircle(
-            color = GamesColors.PlayerBlue,
-            radius = cell * 0.25f,
-            center = Offset(left + cell * 4f, top + cell * 4f)
+            color = Color(0xFFFAF6EE),
+            topLeft = Offset(left + cell * 0.42f, top + cell * 0.42f),
+            size = Size(cell * 1.86f, cell * 1.86f),
+            cornerRadius = CornerRadius(8f, 8f)
         )
 
-        // Luxury tumbling dice on left
+        // Blue Base (Bottom-Right) with cream courtyard
+        val blueX = left + boardSize - cell * 2.7f - 2f
+        val blueY = top + boardSize - cell * 2.7f - 2f
+        drawRoundRect(
+            color = Color(0xFF2563EB),
+            topLeft = Offset(blueX, blueY),
+            size = Size(cell * 2.7f, cell * 2.7f),
+            cornerRadius = CornerRadius(10f, 10f)
+        )
+        drawRoundRect(
+            color = Color(0xFFFAF6EE),
+            topLeft = Offset(blueX + cell * 0.42f, blueY + cell * 0.42f),
+            size = Size(cell * 1.86f, cell * 1.86f),
+            cornerRadius = CornerRadius(8f, 8f)
+        )
+
+        // Center faceted origami finish square
+        val cx = left + boardSize * 0.5f
+        val cy = top + boardSize * 0.5f
+        val halfC = cell * 0.85f
+        val topLeftPt = Offset(cx - halfC, cy - halfC)
+        val topRightPt = Offset(cx + halfC, cy - halfC)
+        val botLeftPt = Offset(cx - halfC, cy + halfC)
+        val botRightPt = Offset(cx + halfC, cy + halfC)
+        val centerPt = Offset(cx, cy)
+
+        drawPath(
+            Path().apply { moveTo(topLeftPt.x, topLeftPt.y); lineTo(botLeftPt.x, botLeftPt.y); lineTo(centerPt.x, centerPt.y); close() },
+            color = Color(0xFFD62839)
+        )
+        drawPath(
+            Path().apply { moveTo(topRightPt.x, topRightPt.y); lineTo(botRightPt.x, botRightPt.y); lineTo(centerPt.x, centerPt.y); close() },
+            color = Color(0xFF2563EB)
+        )
+        drawPath(
+            Path().apply { moveTo(topLeftPt.x, topLeftPt.y); lineTo(topRightPt.x, topRightPt.y); lineTo(centerPt.x, centerPt.y); close() },
+            color = Color(0xFFE9C46A)
+        )
+        drawPath(
+            Path().apply { moveTo(botLeftPt.x, botLeftPt.y); lineTo(botRightPt.x, botRightPt.y); lineTo(centerPt.x, centerPt.y); close() },
+            color = Color(0xFF2A9D8F)
+        )
+        drawCircle(color = GamesColors.GoldLight, radius = halfC * 0.34f, center = centerPt)
+
+        // 3D Sculpted Pawns
+        drawPreviewPawn(Offset(left + cell * 0.95f, top + cell * 1.35f), cell * 0.42f, Color(0xFFFF5E6C), Color(0xFF991322))
+        drawPreviewPawn(Offset(left + cell * 3.5f, top + cell * 1.65f), cell * 0.42f, Color(0xFFFF5E6C), Color(0xFF991322))
+        drawPreviewPawn(Offset(blueX + cell * 1.35f, blueY + cell * 1.35f), cell * 0.42f, Color(0xFF60A5FA), Color(0xFF1D4ED8))
+        drawPreviewPawn(Offset(left + cell * 3.5f, top + cell * 5.2f), cell * 0.42f, Color(0xFF60A5FA), Color(0xFF1D4ED8))
+
+        // Sculpted ivory-gold dice on left
         val diceSize = h * 0.42f
-        val diceX = w * 0.16f
+        val diceX = w * 0.14f
         val diceY = h * 0.38f
         drawRoundRect(
-            brush = GamesColors.GoldGradientBrush,
+            color = Color.Black.copy(alpha = 0.45f),
+            topLeft = Offset(diceX + 3f, diceY + 5f),
+            size = Size(diceSize, diceSize),
+            cornerRadius = CornerRadius(14f, 14f)
+        )
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFFFFF8E6), Color(0xFFF0D48A), Color(0xFFC59B27)),
+                start = Offset(diceX, diceY),
+                end = Offset(diceX + diceSize, diceY + diceSize)
+            ),
             topLeft = Offset(diceX, diceY),
             size = Size(diceSize, diceSize),
-            cornerRadius = CornerRadius(16f, 16f)
+            cornerRadius = CornerRadius(14f, 14f)
+        )
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.6f),
+            topLeft = Offset(diceX + 1.5f, diceY + 1.5f),
+            size = Size(diceSize - 3f, diceSize - 3f),
+            cornerRadius = CornerRadius(13f, 13f),
+            style = Stroke(width = 1.4f)
         )
         val pipR = diceSize * 0.085f
         val pips = listOf(0.28f to 0.28f, 0.72f to 0.28f, 0.28f to 0.5f, 0.72f to 0.5f, 0.28f to 0.72f, 0.72f to 0.72f)
         pips.forEach { (px, py) ->
             drawCircle(
-                color = Color(0xFF14110A),
+                color = Color(0xFF1E140A),
                 radius = pipR,
                 center = Offset(diceX + diceSize * px, diceY + diceSize * py)
             )
@@ -682,74 +767,224 @@ private fun LudoPreviewArtwork(modifier: Modifier = Modifier) {
     }
 }
 
+private fun DrawScope.drawPreviewPawn(
+    center: Offset,
+    radius: Float,
+    lightColor: Color,
+    darkColor: Color
+) {
+    // Cast shadow
+    drawOval(
+        color = Color.Black.copy(alpha = 0.36f),
+        topLeft = Offset(center.x - radius * 0.9f, center.y + radius * 0.25f),
+        size = Size(radius * 1.85f, radius * 0.78f)
+    )
+    // Pedestal disc
+    drawCircle(color = Color(0xFFFDF8EE), radius = radius * 0.95f, center = center)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(lightColor, darkColor),
+            center = Offset(center.x - radius * 0.26f, center.y - radius * 0.26f),
+            radius = radius * 1.1f
+        ),
+        radius = radius * 0.78f,
+        center = center
+    )
+    // Specular shine
+    drawCircle(
+        color = Color.White.copy(alpha = 0.62f),
+        radius = radius * 0.24f,
+        center = Offset(center.x - radius * 0.24f, center.y - radius * 0.24f)
+    )
+}
+
 @Composable
 private fun PoolPreviewArtwork(modifier: Modifier = Modifier) {
+    val textMeasurer = rememberTextMeasurer()
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val pad = 12f
+        val pad = 10f
+        val rail = 14f
+
+        // Mahogany wood rail
         drawRoundRect(
-            color = GamesColors.RailWood,
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF5C3522), Color(0xFF2B170F)),
+                start = Offset(pad, pad),
+                end = Offset(w - pad, h - pad)
+            ),
             topLeft = Offset(pad, pad),
             size = Size(w - pad * 2, h - pad * 2),
             cornerRadius = CornerRadius(24f, 24f)
         )
+        // Simonis emerald felt
         drawRoundRect(
             brush = Brush.radialGradient(
-                colors = listOf(GamesColors.FeltEmerald, GamesColors.FeltDeep),
+                colors = listOf(Color(0xFF147D55), GamesColors.FeltDeep),
                 center = Offset(w * 0.5f, h * 0.5f),
-                radius = w * 0.6f
+                radius = w * 0.58f
             ),
-            topLeft = Offset(pad + 14f, pad + 14f),
-            size = Size(w - (pad + 14f) * 2, h - (pad + 14f) * 2),
-            cornerRadius = CornerRadius(16f, 16f)
+            topLeft = Offset(pad + rail, pad + rail),
+            size = Size(w - (pad + rail) * 2, h - (pad + rail) * 2),
+            cornerRadius = CornerRadius(15f, 15f)
         )
-        // Pockets
-        val pockets = listOf(
-            Offset(pad + 16f, pad + 16f),
-            Offset(w * 0.5f, pad + 14f),
-            Offset(w - pad - 16f, pad + 16f),
-            Offset(pad + 16f, h - pad - 16f),
-            Offset(w * 0.5f, h - pad - 14f),
-            Offset(w - pad - 16f, h - pad - 16f)
-        )
-        pockets.forEach { p ->
-            drawCircle(color = Color(0xFF0A0A10), radius = 12f, center = p)
+
+        // Gold diamond rail sights
+        listOf(0.28f, 0.5f, 0.72f).forEach { rx ->
+            val sx = pad + rail + (w - (pad + rail) * 2) * rx
+            drawCircle(color = GamesColors.GoldLight, radius = 2.4f, center = Offset(sx, pad + rail * 0.5f))
+            drawCircle(color = GamesColors.GoldLight, radius = 2.4f, center = Offset(sx, h - pad - rail * 0.5f))
         }
 
-        // Dotted aim line from cue ball to 8-ball
-        val cueCenter = Offset(w * 0.27f, h * 0.62f)
-        val eightCenter = Offset(w * 0.65f, h * 0.44f)
+        // Leather & brass drop pockets
+        val pockets = listOf(
+            Offset(pad + rail + 3f, pad + rail + 3f),
+            Offset(w * 0.5f, pad + rail),
+            Offset(w - pad - rail - 3f, pad + rail + 3f),
+            Offset(pad + rail + 3f, h - pad - rail - 3f),
+            Offset(w * 0.5f, h - pad - rail),
+            Offset(w - pad - rail - 3f, h - pad - rail - 3f)
+        )
+        pockets.forEach { p ->
+            drawCircle(color = GamesColors.Gold.copy(alpha = 0.5f), radius = 12.5f, center = p)
+            drawCircle(color = Color(0xFF07070C), radius = 10.5f, center = p)
+        }
+
+        val cueCenter = Offset(w * 0.29f, h * 0.61f)
+        val eightCenter = Offset(w * 0.62f, h * 0.45f)
+        val dx = eightCenter.x - cueCenter.x
+        val dy = eightCenter.y - cueCenter.y
+        val angle = atan2(dy, dx)
+        val ballR = 14.5f
+        val ghostCenter = Offset(
+            eightCenter.x - cos(angle) * ballR * 2f,
+            eightCenter.y - sin(angle) * ballR * 2f
+        )
+
+        // Ghost-ball aim trajectory & deflection arrow
         drawLine(
-            color = GamesColors.GoldLight.copy(alpha = 0.7f),
+            color = Color.White.copy(alpha = 0.75f),
             start = cueCenter,
-            end = eightCenter,
-            strokeWidth = 3f,
+            end = ghostCenter,
+            strokeWidth = 2.4f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f), 0f),
             cap = StrokeCap.Round
         )
-
-        // Cue stick
-        drawLine(
-            color = Color(0xFFD9B273),
-            start = Offset(w * 0.08f, h * 0.78f),
-            end = Offset(cueCenter.x - 18f, cueCenter.y + 14f),
-            strokeWidth = 7f,
-            cap = StrokeCap.Round
-        )
-
-        // Cue ball
-        drawCircle(color = Color.White, radius = 14f, center = cueCenter)
-        // 8-ball
-        drawCircle(color = Color(0xFF111118), radius = 15f, center = eightCenter)
-        drawCircle(color = Color.White, radius = 6.5f, center = eightCenter)
-        // Solid yellow + stripe red accents
-        drawCircle(color = Color(0xFFF5B700), radius = 13f, center = Offset(w * 0.77f, h * 0.34f))
-        drawCircle(color = GamesColors.PlayerRed, radius = 13f, center = Offset(w * 0.78f, h * 0.56f))
         drawCircle(
-            color = Color.White,
-            radius = 13f,
-            center = Offset(w * 0.78f, h * 0.56f),
-            style = Stroke(width = 3.5f)
+            color = Color.White.copy(alpha = 0.65f),
+            radius = ballR,
+            center = ghostCenter,
+            style = Stroke(width = 1.6f)
         )
+        drawLine(
+            color = GamesColors.GoldLight,
+            start = eightCenter,
+            end = Offset(eightCenter.x + cos(angle) * 52f, eightCenter.y + sin(angle) * 52f),
+            strokeWidth = 2.6f,
+            cap = StrokeCap.Round
+        )
+
+        // Luxury inlaid cue stick
+        val dirX = cos(angle)
+        val dirY = sin(angle)
+        val tipPos = Offset(cueCenter.x - dirX * (ballR + 6f), cueCenter.y - dirY * (ballR + 6f))
+        val buttPos = Offset(cueCenter.x - dirX * 92f, cueCenter.y - dirY * 92f)
+        drawLine(
+            color = Color(0xFF2A1810),
+            start = buttPos,
+            end = Offset(
+                buttPos.x + (tipPos.x - buttPos.x) * 0.45f,
+                buttPos.y + (tipPos.y - buttPos.y) * 0.45f
+            ),
+            strokeWidth = 7.5f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = Color(0xFFE7C792),
+            start = Offset(
+                buttPos.x + (tipPos.x - buttPos.x) * 0.45f,
+                buttPos.y + (tipPos.y - buttPos.y) * 0.45f
+            ),
+            end = tipPos,
+            strokeWidth = 4.6f,
+            cap = StrokeCap.Round
+        )
+        drawCircle(color = Color(0xFF38BDF8), radius = 2.6f, center = tipPos)
+
+        // 3D Balls
+        drawPreviewPoolBall(cueCenter, ballR, Color(0xFFFDFBF6), number = null, isStriped = false, textMeasurer = textMeasurer)
+        drawPreviewPoolBall(eightCenter, ballR + 0.5f, Color(0xFF151620), number = "8", isStriped = false, textMeasurer = textMeasurer)
+        drawPreviewPoolBall(Offset(w * 0.77f, h * 0.34f), ballR, Color(0xFFF5B700), number = "1", isStriped = false, textMeasurer = textMeasurer)
+        drawPreviewPoolBall(Offset(w * 0.78f, h * 0.59f), ballR, Color(0xFFD62839), number = "11", isStriped = true, textMeasurer = textMeasurer)
     }
 }
+
+private fun DrawScope.drawPreviewPoolBall(
+    center: Offset,
+    radius: Float,
+    color: Color,
+    number: String?,
+    isStriped: Boolean,
+    textMeasurer: androidx.compose.ui.text.TextMeasurer
+) {
+    drawOval(
+        color = Color.Black.copy(alpha = 0.4f),
+        topLeft = Offset(center.x - radius * 0.85f, center.y + radius * 0.3f),
+        size = Size(radius * 1.9f, radius * 0.85f)
+    )
+    if (isStriped) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFFFFDF9), Color(0xFFD8D0BE)),
+                center = Offset(center.x - radius * 0.3f, center.y - radius * 0.3f),
+                radius = radius * 1.4f
+            ),
+            radius = radius,
+            center = center
+        )
+        val clipBall = Path().apply {
+            addOval(androidx.compose.ui.geometry.Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius))
+        }
+        clipPath(clipBall) {
+            drawRect(
+                color = color,
+                topLeft = Offset(center.x - radius, center.y - radius * 0.45f),
+                size = Size(radius * 2f, radius * 0.9f)
+            )
+        }
+    } else {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(color.copy(alpha = 0.95f), color, Color.Black.copy(alpha = 0.45f)),
+                center = Offset(center.x - radius * 0.3f, center.y - radius * 0.3f),
+                radius = radius * 1.5f
+            ),
+            radius = radius,
+            center = center
+        )
+    }
+
+    if (number != null) {
+        drawCircle(color = Color(0xFFFDFBF6), radius = radius * 0.44f, center = center)
+        val layout = textMeasurer.measure(
+            text = number,
+            style = TextStyle(
+                color = Color(0xFF121218),
+                fontSize = 8.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        )
+        drawText(
+            textLayoutResult = layout,
+            topLeft = Offset(center.x - layout.size.width / 2f, center.y - layout.size.height / 2f)
+        )
+    }
+    // Glossy specular highlight
+    drawCircle(
+        color = Color.White.copy(alpha = 0.55f),
+        radius = radius * 0.24f,
+        center = Offset(center.x - radius * 0.32f, center.y - radius * 0.32f)
+    )
+}
+

@@ -335,3 +335,103 @@ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.game_rooms;
   END IF;
 END $$;
+
+-- ============================================================================
+-- Persistent Ludo Leaderboard (Wins + Games Played across Online & Solo matches)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.ludo_leaderboard (
+  player_key text PRIMARY KEY,
+  player_name text NOT NULL DEFAULT 'Player',
+  wins integer NOT NULL DEFAULT 0 CHECK (wins >= 0),
+  games_played integer NOT NULL DEFAULT 0 CHECK (games_played >= 0),
+  credits_won bigint NOT NULL DEFAULT 0 CHECK (credits_won >= 0),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ludo_leaderboard_rank
+  ON public.ludo_leaderboard (wins DESC, games_played DESC, credits_won DESC);
+
+DROP TRIGGER IF EXISTS trg_touch_ludo_leaderboard ON public.ludo_leaderboard;
+CREATE TRIGGER trg_touch_ludo_leaderboard
+  BEFORE UPDATE ON public.ludo_leaderboard
+  FOR EACH ROW
+  EXECUTE FUNCTION public.touch_updated_at();
+
+ALTER TABLE public.ludo_leaderboard ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS ludo_leaderboard_select_all ON public.ludo_leaderboard;
+CREATE POLICY ludo_leaderboard_select_all ON public.ludo_leaderboard
+  FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS ludo_leaderboard_insert_all ON public.ludo_leaderboard;
+CREATE POLICY ludo_leaderboard_insert_all ON public.ludo_leaderboard
+  FOR INSERT TO anon, authenticated WITH CHECK (true);
+
+DROP POLICY IF EXISTS ludo_leaderboard_update_all ON public.ludo_leaderboard;
+CREATE POLICY ludo_leaderboard_update_all ON public.ludo_leaderboard
+  FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
+
+CREATE OR REPLACE FUNCTION public.record_ludo_match_result(
+  p_winner_key text,
+  p_winner_name text,
+  p_loser_key text DEFAULT '',
+  p_loser_name text DEFAULT '',
+  p_credits_won bigint DEFAULT 0
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF coalesce(trim(p_winner_key), '') <> '' THEN
+    INSERT INTO public.ludo_leaderboard(player_key, player_name, wins, games_played, credits_won)
+    VALUES (
+      trim(p_winner_key),
+      left(coalesce(nullif(trim(p_winner_name), ''), 'Player'), 40),
+      1,
+      1,
+      greatest(0, coalesce(p_credits_won, 0))
+    )
+    ON CONFLICT (player_key) DO UPDATE
+    SET player_name = left(coalesce(nullif(trim(p_winner_name), ''), public.ludo_leaderboard.player_name), 40),
+        wins = public.ludo_leaderboard.wins + 1,
+        games_played = public.ludo_leaderboard.games_played + 1,
+        credits_won = public.ludo_leaderboard.credits_won + greatest(0, coalesce(p_credits_won, 0)),
+        updated_at = now();
+  END IF;
+
+  IF coalesce(trim(p_loser_key), '') <> '' AND trim(p_loser_key) <> coalesce(trim(p_winner_key), '') THEN
+    INSERT INTO public.ludo_leaderboard(player_key, player_name, wins, games_played, credits_won)
+    VALUES (
+      trim(p_loser_key),
+      left(coalesce(nullif(trim(p_loser_name), ''), 'Opponent'), 40),
+      0,
+      1,
+      0
+    )
+    ON CONFLICT (player_key) DO UPDATE
+    SET player_name = left(coalesce(nullif(trim(p_loser_name), ''), public.ludo_leaderboard.player_name), 40),
+        games_played = public.ludo_leaderboard.games_played + 1,
+        updated_at = now();
+  END IF;
+
+  RETURN jsonb_build_object('ok', true);
+END;
+$$;
+
+ALTER TABLE public.ludo_leaderboard REPLICA IDENTITY FULL;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime'
+      AND schemaname = 'public'
+      AND tablename = 'ludo_leaderboard'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.ludo_leaderboard;
+  END IF;
+END $$;
+

@@ -1909,31 +1909,40 @@ class MomiSupabaseClient(
         }
     }
 
-    suspend fun fetchProfileByUserId(userId: String): UserProfile? = withContext(Dispatchers.IO) {
-        if (!isConfigured() || userId.isBlank()) return@withContext null
+    private suspend fun fetchProfileByUserIdResult(userId: String): Result<UserProfile?> = withContext(Dispatchers.IO) {
+        if (!isConfigured() || userId.isBlank()) return@withContext Result.success(null)
         val encUid = URLEncoder.encode(userId.trim(), "UTF-8")
         runCatching {
-            parseProfiles(fetchJsonArray("$baseUrl/rest/v1/profiles?select=*&user_id=eq.$encUid&limit=1")).firstOrNull()
-        }.getOrNull()
+            parseProfiles(fetchJsonArray("$baseUrl/rest/v1/profiles?select=*&user_id=eq.$encUid&limit=1", strict = true)).firstOrNull()
+        }
     }
 
-    suspend fun fetchProfileByEmail(email: String): UserProfile? = withContext(Dispatchers.IO) {
+    private suspend fun fetchProfileByEmailResult(email: String): Result<UserProfile?> = withContext(Dispatchers.IO) {
         val cleanEmail = MomiSupabaseSchema.normalizeEmail(email)
-        if (!isConfigured() || cleanEmail.isBlank()) return@withContext null
+        if (!isConfigured() || cleanEmail.isBlank()) return@withContext Result.success(null)
         val encEmail = URLEncoder.encode(cleanEmail, "UTF-8")
         runCatching {
-            parseProfiles(fetchJsonArray("$baseUrl/rest/v1/profiles?select=*&email=ilike.$encEmail&limit=1")).firstOrNull()
-        }.getOrNull()
+            parseProfiles(fetchJsonArray("$baseUrl/rest/v1/profiles?select=*&email=ilike.$encEmail&limit=1", strict = true)).firstOrNull()
+        }
     }
 
-    suspend fun fetchProfileByPhone(phone: String): UserProfile? = withContext(Dispatchers.IO) {
+    private suspend fun fetchProfileByPhoneResult(phone: String): Result<UserProfile?> = withContext(Dispatchers.IO) {
         val cleanPhone = MomiSupabaseSchema.normalizePhoneE164(phone)
-        if (!isConfigured() || cleanPhone.isBlank()) return@withContext null
+        if (!isConfigured() || cleanPhone.isBlank()) return@withContext Result.success(null)
         val encPhone = URLEncoder.encode(cleanPhone, "UTF-8")
         runCatching {
-            parseProfiles(fetchJsonArray("$baseUrl/rest/v1/profiles?select=*&phone=eq.$encPhone&limit=1")).firstOrNull()
-        }.getOrNull()
+            parseProfiles(fetchJsonArray("$baseUrl/rest/v1/profiles?select=*&phone=eq.$encPhone&limit=1", strict = true)).firstOrNull()
+        }
     }
+
+    suspend fun fetchProfileByUserId(userId: String): UserProfile? =
+        fetchProfileByUserIdResult(userId).getOrNull()
+
+    suspend fun fetchProfileByEmail(email: String): UserProfile? =
+        fetchProfileByEmailResult(email).getOrNull()
+
+    suspend fun fetchProfileByPhone(phone: String): UserProfile? =
+        fetchProfileByPhoneResult(phone).getOrNull()
 
     suspend fun ensureProfileExists(
         userId: String,
@@ -1948,21 +1957,24 @@ class MomiSupabaseClient(
         val cleanEmail = MomiSupabaseSchema.normalizeEmail(email)
         val cleanPhone = MomiSupabaseSchema.normalizePhoneE164(phone)
 
-        // Critical: never overwrite an already-customized remote profile with fallback defaults!
-        val existing = fetchProfileByUserId(userId)
+        // Critical: never overwrite an already-customized remote profile or fall through on network/auth failure!
+        val existing = fetchProfileByUserIdResult(userId).getOrElse { return Result.failure(it) }
         if (existing != null) {
             val alignPatch = linkedMapOf<String, Any?>()
             if (cleanEmail.isNotBlank() && existing.email.isBlank()) {
-                val ownerByEmail = fetchProfileByEmail(cleanEmail)
+                val ownerByEmail = fetchProfileByEmailResult(cleanEmail).getOrElse { return Result.failure(it) }
                 if (ownerByEmail == null || ownerByEmail.userId == userId) {
                     alignPatch["email"] = cleanEmail
                 }
             }
             if (cleanPhone.isNotBlank() && existing.phone.isBlank()) {
-                val ownerByPhone = fetchProfileByPhone(cleanPhone)
+                val ownerByPhone = fetchProfileByPhoneResult(cleanPhone).getOrElse { return Result.failure(it) }
                 if (ownerByPhone == null || ownerByPhone.userId == userId) {
                     alignPatch["phone"] = cleanPhone
                 }
+            }
+            if (existing.avatarUrl.isNullOrBlank() && existing.avatarData.isNullOrBlank() && !avatarUrl.isNullOrBlank()) {
+                alignPatch["avatar_url"] = avatarUrl.trim()
             }
             if (alignPatch.isNotEmpty()) {
                 patchRows("profiles", "user_id=eq.${URLEncoder.encode(userId, "UTF-8")}", alignPatch)
@@ -1970,7 +1982,7 @@ class MomiSupabaseClient(
             return Result.success(Unit)
         }
         if (cleanEmail.isNotBlank()) {
-            val existingByEmail = fetchProfileByEmail(cleanEmail)
+            val existingByEmail = fetchProfileByEmailResult(cleanEmail).getOrElse { return Result.failure(it) }
             if (existingByEmail != null) {
                 if (existingByEmail.userId != userId) {
                     val migratedTarget = existingByEmail.copy(
@@ -1978,7 +1990,7 @@ class MomiSupabaseClient(
                         userId = userId,
                         email = cleanEmail,
                         phone = cleanPhone.ifBlank { existingByEmail.phone },
-                        avatarUrl = avatarUrl ?: existingByEmail.avatarUrl
+                        avatarUrl = existingByEmail.avatarUrl ?: avatarUrl
                     )
                     mergeLegacyProfileIntoUser(existingByEmail.userId, migratedTarget)
                 }
@@ -1986,7 +1998,7 @@ class MomiSupabaseClient(
             }
         }
         if (cleanPhone.isNotBlank()) {
-            val existingByPhone = fetchProfileByPhone(cleanPhone)
+            val existingByPhone = fetchProfileByPhoneResult(cleanPhone).getOrElse { return Result.failure(it) }
             if (existingByPhone != null) {
                 if (existingByPhone.userId != userId) {
                     val migratedTarget = existingByPhone.copy(
@@ -2285,6 +2297,15 @@ class MomiSupabaseClient(
         if (!isConfigured()) {
             return@withContext Result.failure(IllegalStateException("Supabase is not configured yet."))
         }
+        val sessionSnapshot = activeSession
+        if (currentUserId.isNotBlank() && sessionSnapshot != null) {
+            val freshToken = ensureFreshAccessToken()
+            if (freshToken.isNullOrBlank()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Refreshing Supabase session — cached feed & profile preserved.")
+                )
+            }
+        }
         runCatching {
             val storyCutoffIso = MomiSupabaseSchema.formatTimestampIso(
                 Timestamp(Date(System.currentTimeMillis() - MomiSupabaseSchema.STORY_TTL_MS))
@@ -2458,7 +2479,10 @@ class MomiSupabaseClient(
 
             val parsedProfiles = parseProfiles(profilesJson).toMutableList()
             if (uid.isNotEmpty() && parsedProfiles.none { it.userId == uid }) {
-                fetchProfileByUserId(uid)?.let { parsedProfiles.add(0, it) }
+                val own = fetchProfileByUserId(uid)
+                    ?: activeSession?.email?.takeIf { it.isNotBlank() }?.let { fetchProfileByEmail(it) }
+                    ?: activeSession?.phone?.takeIf { it.isNotBlank() }?.let { fetchProfileByPhone(it) }
+                own?.let { parsedProfiles.add(0, it) }
             }
 
             SupabaseFeedBundle(
@@ -3100,38 +3124,194 @@ class MomiSupabaseClient(
             if (!isConfigured()) return@withContext Result.success(emptyList())
             runCatching {
                 val arr = fetchJsonArray(
-                    "$baseUrl/rest/v1/game_rooms?select=winner,winner_uid,winner_payout_credits,status&status=eq.FINISHED&order=updated_at.desc&limit=200"
+                    "$baseUrl/rest/v1/game_rooms?select=player1_uid,player1_name,player2_uid,player2_name,winner,winner_uid,winner_payout_credits,status&status=eq.FINISHED&order=updated_at.desc&limit=200"
                 )
-                data class Acc(var name: String, var wins: Int, var credits: Long)
-                val byPlayer = linkedMapOf<String, Acc>()
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val winnerName = o.optCleanString("winner").orEmpty()
-                    if (winnerName.isBlank()) continue
-                    val winnerUid = o.optCleanString("winner_uid").orEmpty()
-                    val payout = o.optLong("winner_payout_credits", 0L).coerceAtLeast(0L)
-                    val key = winnerUid.ifBlank { winnerName.lowercase(Locale.US) }
-                    val existing = byPlayer[key]
-                    if (existing == null) {
-                        byPlayer[key] = Acc(name = winnerName, wins = 1, credits = payout)
-                    } else {
-                        existing.wins += 1
-                        existing.credits += payout
+                aggregateLeaderboardFromRooms(arr, limit)
+            }
+        }
+
+    suspend fun fetchLudoLeaderboard(limit: Int = 20): Result<List<ArcadeLeaderboardEntry>> =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured()) return@withContext Result.success(emptyList())
+            runCatching {
+                val roomsArr = fetchJsonArray(
+                    "$baseUrl/rest/v1/game_rooms?select=player1_uid,player1_name,player2_uid,player2_name,winner,winner_uid,winner_payout_credits,status,game&game=eq.LUDO&status=eq.FINISHED&order=updated_at.desc&limit=200"
+                )
+                val fromRooms = aggregateLeaderboardFromRooms(roomsArr, 50)
+
+                val tableRes = fetchJsonArrayWithStatus(
+                    "$baseUrl/rest/v1/ludo_leaderboard?select=player_key,player_name,wins,games_played,credits_won&order=wins.desc,games_played.desc&limit=50",
+                    strict = false
+                )
+                val fromTable = if (tableRes.succeeded) {
+                    buildList {
+                        for (i in 0 until tableRes.array.length()) {
+                            val o = tableRes.array.optJSONObject(i) ?: continue
+                            val key = o.optCleanString("player_key").orEmpty()
+                            val name = o.optCleanString("player_name").orEmpty()
+                            if (key.isBlank() || name.isBlank()) continue
+                            val wins = o.optInt("wins", 0).coerceAtLeast(0)
+                            val played = o.optInt("games_played", wins).coerceAtLeast(wins)
+                            val credits = o.optLong("credits_won", 0L).coerceAtLeast(0L)
+                            add(
+                                ArcadeLeaderboardEntry(
+                                    playerKey = key,
+                                    playerName = name,
+                                    wins = wins,
+                                    gamesPlayed = played,
+                                    creditsWon = credits
+                                )
+                            )
+                        }
                     }
+                } else {
+                    emptyList()
                 }
-                byPlayer.entries
-                    .map { (k, acc) ->
-                        ArcadeLeaderboardEntry(
-                            playerKey = k,
-                            playerName = acc.name,
-                            wins = acc.wins,
-                            creditsWon = acc.credits
-                        )
-                    }
-                    .sortedWith(compareByDescending<ArcadeLeaderboardEntry> { it.wins }.thenByDescending { it.creditsWon })
+                com.example.data.model.LudoLeaderboardStore.merge(fromRooms, fromTable)
                     .take(limit.coerceIn(1, 50))
             }
         }
+
+    suspend fun recordLudoMatchStats(
+        winnerKey: String,
+        winnerName: String,
+        loserKey: String? = null,
+        loserName: String? = null,
+        creditsWon: Long = 0L
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) return@withContext Result.success(Unit)
+        val cleanWinnerKey = winnerKey.trim()
+        val cleanWinnerName = winnerName.trim().ifBlank { "Player" }
+        val cleanLoserKey = loserKey?.trim().orEmpty()
+        val cleanLoserName = loserName?.trim().orEmpty()
+
+        val rpcRes = callRpcJson(
+            "record_ludo_match_result",
+            mapOf(
+                "p_winner_key" to cleanWinnerKey,
+                "p_winner_name" to cleanWinnerName,
+                "p_loser_key" to cleanLoserKey,
+                "p_loser_name" to cleanLoserName,
+                "p_credits_won" to creditsWon.coerceAtLeast(0L)
+            )
+        )
+        if (rpcRes.isSuccess) return@withContext Result.success(Unit)
+        val err = rpcRes.exceptionOrNull()
+        if (err !is RpcMissingException) {
+            return@withContext Result.failure(err ?: IllegalStateException("Could not record Ludo stats"))
+        }
+
+        // Graceful REST fallback if RPC not deployed yet (silently succeeds if ludo_leaderboard table absent)
+        runCatching {
+            val tableRes = fetchJsonArrayWithStatus(
+                "$baseUrl/rest/v1/ludo_leaderboard?select=player_key,player_name,wins,games_played,credits_won&limit=50",
+                strict = false
+            )
+            if (!tableRes.succeeded) return@runCatching
+            val existingRows = mutableMapOf<String, ArcadeLeaderboardEntry>()
+            for (i in 0 until tableRes.array.length()) {
+                val o = tableRes.array.optJSONObject(i) ?: continue
+                val key = o.optCleanString("player_key").orEmpty()
+                val name = o.optCleanString("player_name").orEmpty()
+                if (key.isNotBlank() && name.isNotBlank()) {
+                    val w = o.optInt("wins", 0).coerceAtLeast(0)
+                    val gp = o.optInt("games_played", w).coerceAtLeast(w)
+                    existingRows[key] = ArcadeLeaderboardEntry(key, name, w, gp, o.optLong("credits_won", 0L))
+                }
+            }
+            val updatedRows = mutableListOf<Map<String, Any?>>()
+            if (cleanWinnerKey.isNotBlank()) {
+                val prev = existingRows[cleanWinnerKey]
+                val nextW = (prev?.wins ?: 0) + 1
+                val nextGp = maxOf((prev?.gamesPlayed ?: 0) + 1, nextW)
+                updatedRows += mapOf(
+                    "player_key" to cleanWinnerKey,
+                    "player_name" to cleanWinnerName.take(40),
+                    "wins" to nextW,
+                    "games_played" to nextGp,
+                    "credits_won" to ((prev?.creditsWon ?: 0L) + creditsWon.coerceAtLeast(0L))
+                )
+            }
+            if (cleanLoserKey.isNotBlank() && cleanLoserKey != cleanWinnerKey) {
+                val prev = existingRows[cleanLoserKey]
+                val w = prev?.wins ?: 0
+                updatedRows += mapOf(
+                    "player_key" to cleanLoserKey,
+                    "player_name" to cleanLoserName.ifBlank { prev?.playerName ?: "Opponent" }.take(40),
+                    "wins" to w,
+                    "games_played" to maxOf((prev?.gamesPlayed ?: 0) + 1, w),
+                    "credits_won" to (prev?.creditsWon ?: 0L)
+                )
+            }
+            if (updatedRows.isNotEmpty()) {
+                upsertRows("ludo_leaderboard", updatedRows, onConflict = "player_key")
+            }
+        }
+    }
+
+    private fun aggregateLeaderboardFromRooms(arr: JSONArray, limit: Int): List<ArcadeLeaderboardEntry> {
+        data class Acc(var name: String, var wins: Int, var gamesPlayed: Int, var credits: Long)
+        val byPlayer = linkedMapOf<String, Acc>()
+
+        fun bumpPlayed(uid: String, rawName: String) {
+            val cleanName = rawName.trim()
+            if (cleanName.isBlank()) return
+            val key = uid.trim().ifBlank { cleanName.lowercase(Locale.US) }
+            val existing = byPlayer[key]
+            if (existing == null) {
+                byPlayer[key] = Acc(name = cleanName, wins = 0, gamesPlayed = 1, credits = 0L)
+            } else {
+                existing.gamesPlayed += 1
+            }
+        }
+
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val winnerName = o.optCleanString("winner").orEmpty()
+            if (winnerName.isBlank()) continue
+            val winnerUid = o.optCleanString("winner_uid").orEmpty()
+            val p1Uid = o.optCleanString("player1_uid").orEmpty()
+            val p1Name = o.optCleanString("player1_name").orEmpty()
+            val p2Uid = o.optCleanString("player2_uid").orEmpty()
+            val p2Name = o.optCleanString("player2_name").orEmpty()
+            val payout = o.optLong("winner_payout_credits", 0L).coerceAtLeast(0L)
+
+            val winKey = winnerUid.ifBlank { winnerName.lowercase(Locale.US) }
+            if (p1Name.isNotBlank() || p2Name.isNotBlank()) {
+                if (p1Name.isNotBlank()) bumpPlayed(p1Uid, p1Name)
+                if (p2Name.isNotBlank()) bumpPlayed(p2Uid, p2Name)
+                val winAcc = byPlayer[winKey]
+                if (winAcc == null) {
+                    byPlayer[winKey] = Acc(name = winnerName, wins = 1, gamesPlayed = 1, credits = payout)
+                } else {
+                    winAcc.wins += 1
+                    winAcc.gamesPlayed = maxOf(winAcc.gamesPlayed, winAcc.wins)
+                    winAcc.credits += payout
+                }
+            } else {
+                val existing = byPlayer[winKey]
+                if (existing == null) {
+                    byPlayer[winKey] = Acc(name = winnerName, wins = 1, gamesPlayed = 1, credits = payout)
+                } else {
+                    existing.wins += 1
+                    existing.gamesPlayed += 1
+                    existing.credits += payout
+                }
+            }
+        }
+        return byPlayer.entries
+            .map { (k, acc) ->
+                ArcadeLeaderboardEntry(
+                    playerKey = k,
+                    playerName = acc.name,
+                    wins = acc.wins,
+                    gamesPlayed = maxOf(acc.gamesPlayed, acc.wins),
+                    creditsWon = acc.credits
+                )
+            }
+            .let { com.example.data.model.LudoLeaderboardStore.sortEntries(it) }
+            .take(limit.coerceIn(1, 50))
+    }
 
     suspend fun fetchAdminArcadeFeesTotal(): Result<Long> = withContext(Dispatchers.IO) {
         if (!isConfigured()) return@withContext Result.success(0L)
@@ -3180,7 +3360,14 @@ class MomiSupabaseClient(
     private data class FetchJsonResult(val array: JSONArray, val succeeded: Boolean)
 
     private suspend fun fetchJsonArrayWithStatus(url: String, strict: Boolean = false): FetchJsonResult {
+        val hadSession = activeSession != null
         var token = ensureFreshAccessToken()
+        if (hadSession && token.isNullOrBlank()) {
+            if (strict) {
+                error("Supabase access token expired or refreshing; refusing anonymous fallback read.")
+            }
+            return FetchJsonResult(JSONArray(), succeeded = false)
+        }
 
         fun buildGet(bearerToken: String?): Request {
             val requestBuilder = Request.Builder()
@@ -3204,6 +3391,12 @@ class MomiSupabaseClient(
             }
             if (!ok && code == 401) {
                 token = ensureFreshAccessToken(forceRefresh = true)
+                if (hadSession && token.isNullOrBlank()) {
+                    if (strict) {
+                        error("Supabase session refresh failed after 401.")
+                    }
+                    return FetchJsonResult(JSONArray(), succeeded = false)
+                }
                 httpClient.newCall(buildGet(token)).execute().use { retry ->
                     code = retry.code
                     text = retry.body?.string().orEmpty()

@@ -966,6 +966,191 @@ class SupabaseMigrationTest {
         assertEquals(3_750_000L, chapters[2].startMs)
         assertEquals("Final 8-Ball", chapters[2].title)
     }
+
+    @Test
+    fun dpPreservationAndFeedSyncEmptyResponseGuardWork() {
+        val prevWithDp = com.example.data.model.UserProfile(
+            id = "u1",
+            userId = "u1",
+            username = "syali",
+            email = "syali6511@gmail.com",
+            displayName = "Syed Ali",
+            avatarUrl = "https://example.supabase.co/storage/v1/object/public/momi-avatars/u1.jpg",
+            avatarData = "base64_avatar_blob"
+        )
+        // Partial remote profile update (e.g., Realtime omitting avatar_data or transient null avatar_url)
+        val partialRemote = com.example.data.model.UserProfile(
+            id = "u1",
+            userId = "u1",
+            username = "syali",
+            email = "",
+            displayName = "Syed Ali Updated",
+            avatarUrl = null,
+            avatarData = null
+        )
+
+        val preserved = com.example.ui.viewmodel.ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+            remote = partialRemote,
+            previousLocal = prevWithDp,
+            fallbackAvatarUrl = "https://oauth-fallback.example.com/photo.jpg",
+            cleanEmail = "syali6511@gmail.com",
+            cleanPhone = null,
+            avatarExplicitlyRemoved = false
+        )
+        assertEquals(prevWithDp.avatarUrl, preserved.avatarUrl)
+        assertEquals(prevWithDp.avatarData, preserved.avatarData)
+        assertEquals("syali6511@gmail.com", preserved.email)
+
+        // When both remote & local lack DP, OAuth/session fallback avatarUrl is applied
+        val withFallback = com.example.ui.viewmodel.ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+            remote = partialRemote,
+            previousLocal = null,
+            fallbackAvatarUrl = "https://oauth-fallback.example.com/photo.jpg",
+            cleanEmail = "syali6511@gmail.com",
+            cleanPhone = null,
+            avatarExplicitlyRemoved = false
+        )
+        assertEquals("https://oauth-fallback.example.com/photo.jpg", withFallback.avatarUrl)
+
+        // Explicit removal clears avatar everywhere
+        val explicitlyCleared = com.example.ui.viewmodel.ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+            remote = partialRemote,
+            previousLocal = prevWithDp,
+            fallbackAvatarUrl = "https://oauth-fallback.example.com/photo.jpg",
+            cleanEmail = "syali6511@gmail.com",
+            cleanPhone = null,
+            avatarExplicitlyRemoved = true
+        )
+        assertNull(explicitlyCleared.avatarUrl)
+        assertNull(explicitlyCleared.avatarData)
+
+        // Feed sync guard: preserve existing posts if posts failed OR if both posts & profiles returned 200 []
+        val samplePost = com.example.data.model.Post(id = "p1", userId = "u1", caption = "Hello")
+        assertTrue(
+            com.example.ui.viewmodel.ProfileLocalCacheCodec.shouldPreserveCachedPostsOnSync(
+                incomingPosts = emptyList(),
+                incomingProfiles = listOf(prevWithDp),
+                failedTables = setOf("posts"),
+                existingPosts = listOf(samplePost)
+            )
+        )
+        assertTrue(
+            com.example.ui.viewmodel.ProfileLocalCacheCodec.shouldPreserveCachedPostsOnSync(
+                incomingPosts = emptyList(),
+                incomingProfiles = emptyList(),
+                failedTables = emptySet(),
+                existingPosts = listOf(samplePost)
+            )
+        )
+        // Legitimate empty feed when profiles loaded cleanly
+        assertFalse(
+            com.example.ui.viewmodel.ProfileLocalCacheCodec.shouldPreserveCachedPostsOnSync(
+                incomingPosts = emptyList(),
+                incomingProfiles = listOf(prevWithDp),
+                failedTables = emptySet(),
+                existingPosts = listOf(samplePost)
+            )
+        )
+    }
+
+    @Test
+    fun ludoParticleSystemBurstsAndSteppingWork() {
+        val engine = com.example.ui.screens.Games.LudoParticleEngine(kotlin.random.Random(42))
+        assertFalse(engine.hasActiveParticles())
+
+        engine.emitDiceRollBurst(player = 1, diceValue = 4, isInitialSpin = false)
+        val roll4Count = engine.activeCount()
+        assertTrue("Expected particles after dice roll", roll4Count >= 18)
+
+        engine.clear()
+        engine.emitDiceRollBurst(player = 1, diceValue = 6, isInitialSpin = false)
+        val roll6Count = engine.activeCount()
+        assertTrue("Rolling 6 should emit richer celebration than 4", roll6Count > roll4Count)
+
+        engine.clear()
+        engine.emitCaptureExplosion(boardXNorm = 0.5f, boardYNorm = 0.3f, capturedPlayer = 2, capturingPlayer = 1)
+        assertTrue("Capture explosion should emit particles", engine.activeCount() >= 30)
+        val snap = engine.snapshotParticles()
+        assertTrue(snap.all { it.xNorm in 0.49f..0.51f && it.yNorm in 0.29f..0.31f })
+
+        // Stepping forward 2 seconds should naturally expire all short-lived burst particles
+        repeat(50) {
+            engine.step(0.05f)
+        }
+        assertFalse("Particles should expire after lifetime", engine.hasActiveParticles())
+    }
+
+    @Test
+    fun ludoLeaderboardTrackingSerializationAndMergeWork() {
+        var entries = emptyList<com.example.data.model.ArcadeLeaderboardEntry>()
+
+        // Match 1: User beats Momi Bot -> user 1 win / 1 played, bot 0 wins / 1 played
+        entries = com.example.data.model.LudoLeaderboardStore.recordMatch(
+            existing = entries,
+            winnerKey = "user_1",
+            winnerName = "Syed Ali",
+            loserKey = "momi_bot_ai",
+            loserName = "Momi Bot",
+            creditsWon = 8L
+        )
+        // Match 2: User loses to Momi Bot -> user 1 win / 2 played, bot 1 win / 2 played
+        entries = com.example.data.model.LudoLeaderboardStore.recordMatch(
+            existing = entries,
+            winnerKey = "momi_bot_ai",
+            winnerName = "Momi Bot",
+            loserKey = "user_1",
+            loserName = "Syed Ali",
+            creditsWon = 0L
+        )
+        // Match 3: User beats Momi Bot -> user 2 wins / 3 played (66% win rate), bot 1 win / 3 played (33%)
+        entries = com.example.data.model.LudoLeaderboardStore.recordMatch(
+            existing = entries,
+            winnerKey = "user_1",
+            winnerName = "Syed Ali",
+            loserKey = "momi_bot_ai",
+            loserName = "Momi Bot",
+            creditsWon = 10L
+        )
+
+        assertEquals(2, entries.size)
+        assertEquals("user_1", entries[0].playerKey)
+        assertEquals(2, entries[0].wins)
+        assertEquals(3, entries[0].gamesPlayed)
+        assertEquals(66, entries[0].winRatePercent)
+        assertEquals(18L, entries[0].creditsWon)
+        assertEquals(1, entries[1].wins)
+        assertEquals(3, entries[1].gamesPlayed)
+
+        // JSON persistence round-trip
+        val json = com.example.data.model.LudoLeaderboardStore.serialize(entries)
+        val restored = com.example.data.model.LudoLeaderboardStore.parse(json)
+        assertEquals(entries, restored)
+
+        // Merging remote server data preserves higher local offline counts and adds new remote challengers
+        val remote = listOf(
+            com.example.data.model.ArcadeLeaderboardEntry("user_1", "Syed Ali", wins = 1, gamesPlayed = 1, creditsWon = 8L),
+            com.example.data.model.ArcadeLeaderboardEntry("rival_9", "Zara", wins = 4, gamesPlayed = 5, creditsWon = 30L)
+        )
+        val merged = com.example.data.model.LudoLeaderboardStore.merge(restored, remote)
+        assertEquals(3, merged.size)
+        assertEquals("rival_9", merged[0].playerKey)
+        assertEquals(4, merged[0].wins)
+        assertEquals(5, merged[0].gamesPlayed)
+        val syedMerged = merged.first { it.playerKey == "user_1" }
+        assertEquals(2, syedMerged.wins)
+        assertEquals(3, syedMerged.gamesPlayed)
+
+        // Verify SQL schema includes persistent ludo_leaderboard table and RPC
+        val gameRoomsSqlFile = listOf(
+            java.io.File("supabase/game_rooms.sql"),
+            java.io.File("../supabase/game_rooms.sql")
+        ).firstOrNull { it.exists() }
+        assertNotNull("Expected supabase/game_rooms.sql to exist", gameRoomsSqlFile)
+        val sql = gameRoomsSqlFile!!.readText()
+        assertTrue(sql.contains("public.ludo_leaderboard"))
+        assertTrue(sql.contains("games_played"))
+        assertTrue(sql.contains("record_ludo_match_result"))
+    }
 }
 
 

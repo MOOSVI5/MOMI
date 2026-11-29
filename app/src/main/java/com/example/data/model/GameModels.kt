@@ -79,8 +79,216 @@ data class ArcadeLeaderboardEntry(
     val playerKey: String,
     val playerName: String,
     val wins: Int,
-    val creditsWon: Long
-)
+    val gamesPlayed: Int = wins,
+    val creditsWon: Long = 0L
+) {
+    val winRatePercent: Int
+        get() = if (gamesPlayed <= 0) 0 else ((wins.coerceAtLeast(0) * 100f) / gamesPlayed).toInt().coerceIn(0, 100)
+}
+
+object LudoLeaderboardStore {
+    private fun escapeJson(value: String): String = buildString(value.length + 8) {
+        value.forEach { ch ->
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch.code < 0x20) {
+                    append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+                } else {
+                    append(ch)
+                }
+            }
+        }
+    }
+
+    fun serialize(entries: List<ArcadeLeaderboardEntry>): String = buildString {
+        append('[')
+        entries.forEachIndexed { idx, e ->
+            if (idx > 0) append(',')
+            val safeWins = e.wins.coerceAtLeast(0)
+            val safePlayed = e.gamesPlayed.coerceAtLeast(safeWins)
+            val safeCredits = e.creditsWon.coerceAtLeast(0L)
+            append("{\"playerKey\":\"").append(escapeJson(e.playerKey)).append('"')
+            append(",\"playerName\":\"").append(escapeJson(e.playerName)).append('"')
+            append(",\"wins\":").append(safeWins)
+            append(",\"gamesPlayed\":").append(safePlayed)
+            append(",\"creditsWon\":").append(safeCredits)
+            append('}')
+        }
+        append(']')
+    }
+
+    fun parse(raw: String?): List<ArcadeLeaderboardEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val s = raw.trim()
+            if (!s.startsWith('[') || !s.endsWith(']')) return emptyList()
+            val items = mutableListOf<ArcadeLeaderboardEntry>()
+            var i = 1
+            val n = s.length - 1
+
+            fun skipWs() {
+                while (i < n && s[i].isWhitespace()) i++
+            }
+
+            fun readJsonString(): String? {
+                skipWs()
+                if (i >= n || s[i] != '"') return null
+                i++
+                val sb = StringBuilder()
+                while (i < n) {
+                    val c = s[i++]
+                    when (c) {
+                        '"' -> return sb.toString()
+                        '\\' -> {
+                            if (i >= n) return null
+                            when (val esc = s[i++]) {
+                                '"', '\\', '/' -> sb.append(esc)
+                                'n' -> sb.append('\n')
+                                'r' -> sb.append('\r')
+                                't' -> sb.append('\t')
+                                'b' -> sb.append('\b')
+                                'u' -> {
+                                    if (i + 4 <= n) {
+                                        val code = s.substring(i, i + 4).toIntOrNull(16)
+                                        if (code != null) sb.append(code.toChar())
+                                        i += 4
+                                    }
+                                }
+                                else -> sb.append(esc)
+                            }
+                        }
+                        else -> sb.append(c)
+                    }
+                }
+                return null
+            }
+
+            fun readScalarToken(): String {
+                skipWs()
+                val start = i
+                while (i < n && s[i] != ',' && s[i] != '}' && !s[i].isWhitespace()) i++
+                return s.substring(start, i)
+            }
+
+            while (i < n) {
+                skipWs()
+                if (i < n && s[i] == ',') { i++; continue }
+                if (i >= n || s[i] != '{') { i++; continue }
+                i++
+                val fields = hashMapOf<String, String>()
+                while (i < n) {
+                    skipWs()
+                    if (i < n && s[i] == '}') { i++; break }
+                    if (i < n && s[i] == ',') { i++; continue }
+                    val key = readJsonString() ?: break
+                    skipWs()
+                    if (i < n && s[i] == ':') i++ else break
+                    skipWs()
+                    val valStr = if (i < n && s[i] == '"') {
+                        readJsonString().orEmpty()
+                    } else {
+                        readScalarToken()
+                    }
+                    fields[key] = valStr
+                }
+                val key = fields["playerKey"]?.trim().orEmpty()
+                val name = fields["playerName"]?.trim().orEmpty()
+                if (key.isNotBlank() && name.isNotBlank()) {
+                    val wins = (fields["wins"]?.toIntOrNull() ?: 0).coerceAtLeast(0)
+                    val played = (fields["gamesPlayed"]?.toIntOrNull() ?: wins).coerceAtLeast(wins)
+                    val credits = (fields["creditsWon"]?.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                    items.add(
+                        ArcadeLeaderboardEntry(
+                            playerKey = key,
+                            playerName = name,
+                            wins = wins,
+                            gamesPlayed = played,
+                            creditsWon = credits
+                        )
+                    )
+                }
+            }
+            sortEntries(items)
+        }.getOrDefault(emptyList())
+    }
+
+    fun recordMatch(
+        existing: List<ArcadeLeaderboardEntry>,
+        winnerKey: String,
+        winnerName: String,
+        loserKey: String? = null,
+        loserName: String? = null,
+        creditsWon: Long = 0L
+    ): List<ArcadeLeaderboardEntry> {
+        val map = existing.associateBy { it.playerKey }.toMutableMap()
+        val cleanWinnerKey = winnerKey.trim()
+        val cleanWinnerName = winnerName.trim().ifBlank { "Player" }
+        if (cleanWinnerKey.isNotBlank()) {
+            val prev = map[cleanWinnerKey]
+            val nextWins = (prev?.wins ?: 0) + 1
+            val nextPlayed = maxOf((prev?.gamesPlayed ?: 0) + 1, nextWins)
+            map[cleanWinnerKey] = ArcadeLeaderboardEntry(
+                playerKey = cleanWinnerKey,
+                playerName = cleanWinnerName,
+                wins = nextWins,
+                gamesPlayed = nextPlayed,
+                creditsWon = (prev?.creditsWon ?: 0L) + creditsWon.coerceAtLeast(0L)
+            )
+        }
+        val cleanLoserKey = loserKey?.trim().orEmpty()
+        val cleanLoserName = loserName?.trim().orEmpty().ifBlank { "Opponent" }
+        if (cleanLoserKey.isNotBlank() && cleanLoserKey != cleanWinnerKey) {
+            val prev = map[cleanLoserKey]
+            val prevWins = prev?.wins ?: 0
+            map[cleanLoserKey] = ArcadeLeaderboardEntry(
+                playerKey = cleanLoserKey,
+                playerName = cleanLoserName,
+                wins = prevWins,
+                gamesPlayed = maxOf((prev?.gamesPlayed ?: 0) + 1, prevWins),
+                creditsWon = prev?.creditsWon ?: 0L
+            )
+        }
+        return sortEntries(map.values.toList())
+    }
+
+    fun merge(
+        local: List<ArcadeLeaderboardEntry>,
+        remote: List<ArcadeLeaderboardEntry>
+    ): List<ArcadeLeaderboardEntry> {
+        val map = linkedMapOf<String, ArcadeLeaderboardEntry>()
+        local.forEach { map[it.playerKey] = it }
+        remote.forEach { r ->
+            val prev = map[r.playerKey]
+            if (prev == null) {
+                map[r.playerKey] = r
+            } else {
+                val bestWins = maxOf(prev.wins, r.wins)
+                val bestPlayed = maxOf(prev.gamesPlayed, r.gamesPlayed, bestWins)
+                map[r.playerKey] = ArcadeLeaderboardEntry(
+                    playerKey = r.playerKey,
+                    playerName = r.playerName.ifBlank { prev.playerName },
+                    wins = bestWins,
+                    gamesPlayed = bestPlayed,
+                    creditsWon = maxOf(prev.creditsWon, r.creditsWon)
+                )
+            }
+        }
+        return sortEntries(map.values.toList())
+    }
+
+    fun sortEntries(entries: List<ArcadeLeaderboardEntry>): List<ArcadeLeaderboardEntry> =
+        entries.sortedWith(
+            compareByDescending<ArcadeLeaderboardEntry> { it.wins }
+                .thenByDescending { it.winRatePercent }
+                .thenByDescending { it.gamesPlayed }
+                .thenByDescending { it.creditsWon }
+                .thenBy { it.playerName.lowercase() }
+        )
+}
 
 data class ArcadeInvitePayload(
     val game: GameType,
