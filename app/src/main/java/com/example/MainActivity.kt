@@ -141,6 +141,7 @@ import com.google.android.gms.ads.MobileAds
 import com.startapp.sdk.adsbase.StartAppSDK
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private object LumaRoutes {
     const val HOME = "home"
@@ -284,22 +285,24 @@ private fun AppNavigation(
         if (MomiSupabaseClient.activeSession == null) {
             val saved = AppearancePrefs.loadSavedSupabaseSession(context)
             if (saved != null) {
-                if (com.example.data.supabase.MomiSupabaseSchema.isJwtExpiredOrExpiringSoon(saved.accessToken)) {
-                    if (saved.refreshToken.isNotBlank()) {
-                        val refreshed = MomiSupabaseClient().refreshSession(saved.refreshToken)
-                        if (refreshed.isFailure) {
-                            val msg = refreshed.exceptionOrNull()?.message.orEmpty()
-                            if (msg.startsWith("AUTH_EXPIRED:")) {
-                                AppearancePrefs.clearSupabaseSession(context)
-                            } else {
-                                MomiSupabaseClient.activeSession = saved
+                withContext(Dispatchers.IO) {
+                    if (com.example.data.supabase.MomiSupabaseSchema.isJwtExpiredOrExpiringSoon(saved.accessToken)) {
+                        if (saved.refreshToken.isNotBlank()) {
+                            val refreshed = MomiSupabaseClient().refreshSession(saved.refreshToken)
+                            if (refreshed.isFailure) {
+                                val msg = refreshed.exceptionOrNull()?.message.orEmpty()
+                                if (msg.startsWith("AUTH_EXPIRED:")) {
+                                    AppearancePrefs.clearSupabaseSession(context)
+                                } else {
+                                    MomiSupabaseClient.activeSession = saved
+                                }
                             }
+                        } else {
+                            AppearancePrefs.clearSupabaseSession(context)
                         }
                     } else {
-                        AppearancePrefs.clearSupabaseSession(context)
+                        MomiSupabaseClient.activeSession = saved
                     }
-                } else {
-                    MomiSupabaseClient.activeSession = saved
                 }
             }
         }
