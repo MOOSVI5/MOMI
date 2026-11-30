@@ -65,18 +65,29 @@ class PlayBillingManager(context: Context) : PurchasesUpdatedListener {
     private val productDetailsMap = mutableMapOf<String, ProductDetails>()
     private val processingTokens = mutableSetOf<String>()
 
-    private val billingClient: BillingClient = BillingClient.newBuilder(appContext)
-        .setListener(this)
-        .enablePendingPurchases(
-            PendingPurchasesParams.newBuilder()
-                .enableOneTimeProducts()
-                .build()
-        )
-        .enableAutoServiceReconnection()
-        .build()
+    private val billingClient: BillingClient? = runCatching {
+        BillingClient.newBuilder(appContext)
+            .setListener(this)
+            .enablePendingPurchases(
+                PendingPurchasesParams.newBuilder()
+                    .enableOneTimeProducts()
+                    .build()
+            )
+            .enableAutoServiceReconnection()
+            .build()
+    }.getOrNull()
 
     fun start() {
-        if (billingClient.isReady) {
+        val client = billingClient
+        if (client == null) {
+            _uiState.value = _uiState.value.copy(
+                isConnecting = false,
+                isPlayBillingReady = false,
+                statusMessage = "Google Play Billing is unavailable on this device"
+            )
+            return
+        }
+        if (client.isReady) {
             refreshCatalogAndPendingPurchases()
             return
         }
@@ -84,94 +95,110 @@ class PlayBillingManager(context: Context) : PurchasesUpdatedListener {
             isConnecting = true,
             statusMessage = "Connecting to Google Play Billing..."
         )
-        billingClient.startConnection(object : BillingClientStateListener {
-            override fun onBillingSetupFinished(billingResult: BillingResult) {
-                if (billingResult.responseCode == BillingResponseCode.OK) {
-                    _uiState.value = _uiState.value.copy(
-                        isConnecting = false,
-                        isPlayBillingReady = true,
-                        statusMessage = "Google Play Billing connected"
-                    )
-                    refreshCatalogAndPendingPurchases()
-                } else {
-                    Log.w(TAG, "Play Billing setup failed: ${billingResult.responseCode} ${billingResult.debugMessage}")
+        runCatching {
+            client.startConnection(object : BillingClientStateListener {
+                override fun onBillingSetupFinished(billingResult: BillingResult) {
+                    if (billingResult.responseCode == BillingResponseCode.OK) {
+                        _uiState.value = _uiState.value.copy(
+                            isConnecting = false,
+                            isPlayBillingReady = true,
+                            statusMessage = "Google Play Billing connected"
+                        )
+                        refreshCatalogAndPendingPurchases()
+                    } else {
+                        Log.w(TAG, "Play Billing setup failed: ${billingResult.responseCode} ${billingResult.debugMessage}")
+                        _uiState.value = _uiState.value.copy(
+                            isConnecting = false,
+                            isPlayBillingReady = false,
+                            statusMessage = "Google Play Store unavailable (${billingResult.responseCode})"
+                        )
+                    }
+                }
+
+                override fun onBillingServiceDisconnected() {
                     _uiState.value = _uiState.value.copy(
                         isConnecting = false,
                         isPlayBillingReady = false,
-                        statusMessage = "Google Play Store unavailable (${billingResult.responseCode})"
+                        statusMessage = "Google Play service disconnected — auto-reconnecting"
                     )
                 }
-            }
-
-            override fun onBillingServiceDisconnected() {
-                _uiState.value = _uiState.value.copy(
-                    isConnecting = false,
-                    isPlayBillingReady = false,
-                    statusMessage = "Google Play service disconnected — auto-reconnecting"
-                )
-            }
-        })
+            })
+        }.onFailure { err ->
+            Log.w(TAG, "Play Billing startConnection failed", err)
+            _uiState.value = _uiState.value.copy(
+                isConnecting = false,
+                isPlayBillingReady = false,
+                statusMessage = "Google Play Store unavailable"
+            )
+        }
     }
 
     fun refreshCatalogAndPendingPurchases() {
-        if (!billingClient.isReady) return
+        val client = billingClient ?: return
+        if (!client.isReady) return
         queryInAppProducts()
         queryUnconsumedPurchases()
     }
 
     private fun queryInAppProducts() {
-        val products = MomiCreditCatalog.packages.map { pkg ->
-            QueryProductDetailsParams.Product.newBuilder()
-                .setProductId(pkg.productId)
-                .setProductType(ProductType.INAPP)
+        val client = billingClient ?: return
+        runCatching {
+            val products = MomiCreditCatalog.packages.map { pkg ->
+                QueryProductDetailsParams.Product.newBuilder()
+                    .setProductId(pkg.productId)
+                    .setProductType(ProductType.INAPP)
+                    .build()
+            }
+            val params = QueryProductDetailsParams.newBuilder()
+                .setProductList(products)
                 .build()
-        }
-        val params = QueryProductDetailsParams.newBuilder()
-            .setProductList(products)
-            .build()
 
-        billingClient.queryProductDetailsAsync(params) { billingResult, queryProductDetailsResult ->
-            if (billingResult.responseCode == BillingResponseCode.OK) {
-                val list = queryProductDetailsResult.productDetailsList
-                val prices = mutableMapOf<String, String>()
-                val loadedIds = mutableSetOf<String>()
-                synchronized(productDetailsMap) {
-                    productDetailsMap.clear()
-                    list.forEach { details ->
-                        productDetailsMap[details.productId] = details
-                        loadedIds.add(details.productId)
-                        val formatted = details.oneTimePurchaseOfferDetailsList
-                            ?.firstOrNull()
-                            ?.formattedPrice
-                        if (!formatted.isNullOrBlank()) {
-                            prices[details.productId] = formatted
+            client.queryProductDetailsAsync(params) { billingResult, queryProductDetailsResult ->
+                if (billingResult.responseCode == BillingResponseCode.OK) {
+                    val list = queryProductDetailsResult.productDetailsList
+                    val prices = mutableMapOf<String, String>()
+                    val loadedIds = mutableSetOf<String>()
+                    synchronized(productDetailsMap) {
+                        productDetailsMap.clear()
+                        list.forEach { details ->
+                            productDetailsMap[details.productId] = details
+                            loadedIds.add(details.productId)
+                            val formatted = details.oneTimePurchaseOfferDetailsList
+                                ?.firstOrNull()
+                                ?.formattedPrice
+                            if (!formatted.isNullOrBlank()) {
+                                prices[details.productId] = formatted
+                            }
                         }
                     }
+                    _uiState.value = _uiState.value.copy(
+                        isConnecting = false,
+                        isPlayBillingReady = true,
+                        localizedPrices = prices,
+                        loadedProductIds = loadedIds,
+                        statusMessage = if (loadedIds.isNotEmpty()) {
+                            "Google Play Store pricing ready (${loadedIds.size} packs)"
+                        } else {
+                            "Play Store connected · Publish credit SKUs in Play Console for live checkout"
+                        }
+                    )
+                } else {
+                    Log.w(TAG, "queryProductDetailsAsync error ${billingResult.responseCode}: ${billingResult.debugMessage}")
                 }
-                _uiState.value = _uiState.value.copy(
-                    isConnecting = false,
-                    isPlayBillingReady = true,
-                    localizedPrices = prices,
-                    loadedProductIds = loadedIds,
-                    statusMessage = if (loadedIds.isNotEmpty()) {
-                        "Google Play Store pricing ready (${loadedIds.size} packs)"
-                    } else {
-                        "Play Store connected · Publish credit SKUs in Play Console for live checkout"
-                    }
-                )
-            } else {
-                Log.w(TAG, "queryProductDetailsAsync error ${billingResult.responseCode}: ${billingResult.debugMessage}")
             }
         }
     }
 
     private fun queryUnconsumedPurchases() {
-        val params = QueryPurchasesParams.newBuilder()
-            .setProductType(ProductType.INAPP)
-            .build()
-        billingClient.queryPurchasesAsync(params) { billingResult, purchases ->
-            if (billingResult.responseCode == BillingResponseCode.OK) {
-                handlePurchaseList(purchases)
+        val client = billingClient ?: return
+        runCatching {
+            val params = QueryPurchasesParams.newBuilder()
+                .setProductType(ProductType.INAPP)
+                .build()
+            client.queryPurchasesAsync(params) { billingResult, purchases ->
+                if (billingResult.responseCode == BillingResponseCode.OK) {
+                    handlePurchaseList(purchases)
+                }
             }
         }
     }
@@ -181,11 +208,12 @@ class PlayBillingManager(context: Context) : PurchasesUpdatedListener {
         productId: String,
         accountUid: String
     ): Boolean {
+        val client = billingClient
         if (activity == null) {
             _events.tryEmit(PlayPurchaseEvent.Failed("Unable to locate foreground screen for checkout."))
             return false
         }
-        if (!billingClient.isReady) {
+        if (client == null || !client.isReady) {
             _events.tryEmit(PlayPurchaseEvent.Failed("Google Play Billing is not ready on this device."))
             return false
         }
@@ -198,38 +226,46 @@ class PlayBillingManager(context: Context) : PurchasesUpdatedListener {
             )
             return false
         }
-        val offerToken = details.oneTimePurchaseOfferDetailsList
-            ?.firstOrNull()
-            ?.offerToken
+        return runCatching {
+            val offerToken = details.oneTimePurchaseOfferDetailsList
+                ?.firstOrNull()
+                ?.offerToken
 
-        val productParams = BillingFlowParams.ProductDetailsParams.newBuilder()
-            .setProductDetails(details)
-            .apply {
-                if (!offerToken.isNullOrBlank()) {
-                    setOfferToken(offerToken)
+            val productParams = BillingFlowParams.ProductDetailsParams.newBuilder()
+                .setProductDetails(details)
+                .apply {
+                    if (!offerToken.isNullOrBlank()) {
+                        setOfferToken(offerToken)
+                    }
                 }
-            }
-            .build()
+                .build()
 
-        val flowParams = BillingFlowParams.newBuilder()
-            .setProductDetailsParamsList(listOf(productParams))
-            .apply {
-                if (accountUid.isNotBlank()) {
-                    setObfuscatedAccountId(accountUid.take(64))
+            val flowParams = BillingFlowParams.newBuilder()
+                .setProductDetailsParamsList(listOf(productParams))
+                .apply {
+                    if (accountUid.isNotBlank()) {
+                        setObfuscatedAccountId(accountUid.take(64))
+                    }
                 }
-            }
-            .build()
+                .build()
 
-        val result = billingClient.launchBillingFlow(activity, flowParams)
-        if (result.responseCode != BillingResponseCode.OK) {
-            _events.tryEmit(
-                PlayPurchaseEvent.Failed(
-                    "Google Play checkout could not start (${result.responseCode})."
+            val result = client.launchBillingFlow(activity, flowParams)
+            if (result.responseCode != BillingResponseCode.OK) {
+                _events.tryEmit(
+                    PlayPurchaseEvent.Failed(
+                        "Google Play checkout could not start (${result.responseCode})."
+                    )
                 )
+                false
+            } else {
+                true
+            }
+        }.getOrElse { err ->
+            _events.tryEmit(
+                PlayPurchaseEvent.Failed(err.localizedMessage ?: "Google Play checkout error.")
             )
-            return false
+            false
         }
-        return true
     }
 
     override fun onPurchasesUpdated(billingResult: BillingResult, purchases: MutableList<Purchase>?) {
@@ -276,13 +312,14 @@ class PlayBillingManager(context: Context) : PurchasesUpdatedListener {
     }
 
     private fun consumeAndEmitPurchase(purchase: Purchase) {
+        val client = billingClient ?: return
         scope.launch {
             try {
                 val consumeParams = ConsumeParams.newBuilder()
                     .setPurchaseToken(purchase.purchaseToken)
                     .build()
                 val consumeResult = withContext(Dispatchers.IO) {
-                    billingClient.consumePurchase(consumeParams)
+                    client.consumePurchase(consumeParams)
                 }
                 if (consumeResult.billingResult.responseCode == BillingResponseCode.OK) {
                     val productId = purchase.products.firstOrNull().orEmpty()
@@ -302,6 +339,10 @@ class PlayBillingManager(context: Context) : PurchasesUpdatedListener {
                         )
                     )
                 }
+            } catch (e: Exception) {
+                _events.tryEmit(
+                    PlayPurchaseEvent.Failed(e.localizedMessage ?: "Failed to finalize Play purchase.")
+                )
             } finally {
                 synchronized(processingTokens) {
                     processingTokens.remove(purchase.purchaseToken)
@@ -311,7 +352,7 @@ class PlayBillingManager(context: Context) : PurchasesUpdatedListener {
     }
 
     fun release() {
-        runCatching { billingClient.endConnection() }
+        runCatching { billingClient?.endConnection() }
         scope.cancel()
     }
 

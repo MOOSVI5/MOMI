@@ -299,6 +299,7 @@ class MomiViewModel(
     @Volatile private var avatarExplicitlyRemoved: Boolean = false
     @Volatile private var lastSavedProfileJson: String? = null
     @Volatile private var lastSavedFeedPostsSig: String? = null
+    @Volatile private var hasRestoredLocalCaches: Boolean = false
     private val recordedPostViewIds = mutableSetOf<String>()
 
     init {
@@ -602,10 +603,10 @@ class MomiViewModel(
         )
         _ludoLeaderboard.value = updated
         cachedAppContext?.let { ctx ->
-            AppearancePrefs.saveLudoLeaderboardJson(
-                ctx,
-                com.example.data.model.LudoLeaderboardStore.serialize(updated)
-            )
+            val serialized = com.example.data.model.LudoLeaderboardStore.serialize(updated)
+            viewModelScope.launch(Dispatchers.IO) {
+                AppearancePrefs.saveLudoLeaderboardJson(ctx, serialized)
+            }
         }
 
         if (supabaseClient.isConfigured()) {
@@ -839,7 +840,7 @@ class MomiViewModel(
             if (idx >= 0) {
                 current.toMutableList().apply { set(idx, parsed) }
             } else {
-                listOf(parsed) + current
+                (listOf(parsed) + current).distinctBy { it.id }
             }
         }
         cachedStories.value = supaStories.value
@@ -867,7 +868,7 @@ class MomiViewModel(
             if (idx >= 0) {
                 current.toMutableList().apply { set(idx, safeParsed) }
             } else {
-                listOf(safeParsed) + current
+                (listOf(safeParsed) + current).distinctBy { it.userId }
             }
         }
         cachedProfiles.value = supaProfiles.value
@@ -908,7 +909,7 @@ class MomiViewModel(
             if (idx >= 0) {
                 current.toMutableList().apply { set(idx, mergedPost) }
             } else {
-                listOf(mergedPost) + current
+                (listOf(mergedPost) + current).distinctBy { it.id }
             }
         }
         cachedRawPosts.value = supaPosts.value
@@ -1176,7 +1177,7 @@ class MomiViewModel(
     ) { profiles, allFollows ->
         val followersByTarget = allFollows.groupingBy { it.targetUid }.eachCount()
         val followingByFollower = allFollows.groupingBy { it.followerUid }.eachCount()
-        profiles.map { p ->
+        profiles.distinctBy { it.userId }.map { p ->
             p.copy(
                 followersCount = (followersByTarget[p.userId] ?: 0).toLong(),
                 followingCount = (followingByFollower[p.userId] ?: 0).toLong()
@@ -1363,7 +1364,7 @@ class MomiViewModel(
         supaHasLoadedFeed
     ) { base, opt, hasLoaded ->
         val (likeOverrides, bookmarkOverrides, pendingComments, starters) = opt
-        val sourcePosts = base.posts.ifEmpty { cachedRawPosts.value }
+        val sourcePosts = base.posts.ifEmpty { cachedRawPosts.value }.distinctBy { it.id }
         if (!hasLoaded && sourcePosts.isEmpty()) {
             return@combine StreamUiState.Loading
         }
@@ -1398,7 +1399,7 @@ class MomiViewModel(
                 isFollowingAuthor = !isShowcase && (post.userId == currentUserId || base.following.contains(post.userId))
             )
         }
-        val prioritized = sortFeedWithBoostPriority(enriched)
+        val prioritized = sortFeedWithBoostPriority(enriched).distinctBy { it.id }
         lastKnownEnrichedPosts.value = prioritized
         StreamUiState.Success(prioritized) as StreamUiState<List<Post>>
     }
@@ -1441,6 +1442,7 @@ class MomiViewModel(
         val startersByUsername = starters.associateBy { it.username.lowercase() }
         val cutoffMs = System.currentTimeMillis() - MomiSupabaseSchema.STORY_TTL_MS
         rawStories
+            .distinctBy { it.id }
             .filter { story ->
                 val createdMs = story.createdAt?.toDate()?.time
                 createdMs == null || createdMs >= cutoffMs
@@ -1484,7 +1486,7 @@ class MomiViewModel(
         allProfiles
     ) { streams, profiles ->
         val profilesByUid = profiles.associateBy { it.userId }
-        streams.map { stream ->
+        streams.distinctBy { it.id }.map { stream ->
             val p = profilesByUid[stream.userId]
             stream.copy(
                 avatarUrl = p?.avatarUrl ?: stream.avatarUrl,
@@ -1506,7 +1508,7 @@ class MomiViewModel(
         supaMonetizationConfig,
         cachedMonetizationConfig
     ) { items, following, supaCfg, cachedCfg ->
-        val baseItems = items.map { item ->
+        val baseItems = items.distinctBy { it.id }.map { item ->
             if (item.isFollowAction && item.actorUid.isNotBlank()) {
                 item.copy(isFollowingBack = following.contains(item.actorUid))
             } else {
@@ -1536,7 +1538,7 @@ class MomiViewModel(
                 isUnread = _dismissedAnnouncementId.value != annId,
                 createdAt = Timestamp.now()
             )
-            listOf(annItem) + baseItems
+            (listOf(annItem) + baseItems).distinctBy { it.id }
         } else {
             baseItems
         }
@@ -1556,14 +1558,14 @@ class MomiViewModel(
         supaPages,
         supaPageFollowedIds
     ) { pageList, followed ->
-        pageList.map { it.copy(isFollowing = it.id in followed) }
+        pageList.distinctBy { it.id }.map { it.copy(isFollowing = it.id in followed) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     val groups: StateFlow<List<MomiGroup>> = combine(
         supaGroups,
         supaGroupJoinedIds
     ) { groupList, joined ->
-        groupList.map { it.copy(isMember = it.id in joined) }
+        groupList.distinctBy { it.id }.map { it.copy(isMember = it.id in joined) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     val messageThreads: StateFlow<List<MessageThread>> = supaThreads
@@ -1581,7 +1583,7 @@ class MomiViewModel(
         merchants
     ) { products, merchantList ->
         val merchantByUid = merchantList.associateBy { it.userId }
-        products.map { product ->
+        products.distinctBy { it.id }.map { product ->
             val seller = merchantByUid[product.sellerUid]
             product.copy(sellerVerified = seller?.isVerified ?: false)
         }
@@ -1704,7 +1706,7 @@ class MomiViewModel(
                             remote.userId == opt.userId && remote.text == opt.text
                         }
                     }
-                    (comments + filteredPending).map { comment ->
+                    (comments + filteredPending).distinctBy { it.id }.map { comment ->
                         val serverLiked = liked.contains(comment.id)
                         val desiredLiked = likeOverrides[comment.id] ?: serverLiked
                         val likeDelta = when {
@@ -2035,11 +2037,13 @@ class MomiViewModel(
         if (isOwnerAccount) {
             _adminViewEnabled.value = AppearancePrefs.loadAdminViewMode(appCtx)
         }
-        AppearancePrefs.loadPkrPaymentConfig(appCtx)?.let { savedPkr ->
-            _pkrPaymentConfig.value = savedPkr
-        }
         avatarExplicitlyRemoved = AppearancePrefs.isAvatarExplicitlyRemoved(appCtx, currentUserId)
-        restoreLocalCaches(appCtx)
+        if (!hasRestoredLocalCaches) {
+            hasRestoredLocalCaches = true
+            viewModelScope.launch(Dispatchers.IO) {
+                restoreLocalCaches(appCtx)
+            }
+        }
     }
 
     fun syncFeedNow() {
@@ -2193,10 +2197,10 @@ class MomiViewModel(
         optimisticFollows.update { it + (targetUid to (nextFollowing to targetUsername)) }
         viewModelScope.launch {
             supaFollows.update { current ->
-                if (currentlyFollowing) {
+                if (currentlyFollowing || pendingEdge == null) {
                     current.filterNot { it.id == edgeId || (it.followerUid == currentUserId && it.targetUid == targetUid) }
                 } else {
-                    current.filterNot { it.id == edgeId } + pendingEdge!!
+                    current.filterNot { it.id == edgeId } + pendingEdge
                 }
             }
             supabaseBackend.toggleFollow(currentProfile, targetUid, targetUsername, currentlyFollowing)
@@ -5154,11 +5158,12 @@ class MomiViewModel(
                             }
                         }
                     }
-                    supaProfiles.value = mergedProfiles
-                    cachedProfiles.value = mergedProfiles
-                    val ownRemote = mergedProfiles.firstOrNull { it.userId == currentUserId }
-                        ?: if (cleanEmail != null) mergedProfiles.firstOrNull { it.email.equals(cleanEmail, ignoreCase = true) } else null
-                        ?: if (cleanPhone != null) mergedProfiles.firstOrNull { MomiSupabaseSchema.normalizePhoneE164(it.phone) == cleanPhone } else null
+                    val distinctProfiles = mergedProfiles.distinctBy { it.userId }
+                    supaProfiles.value = distinctProfiles
+                    cachedProfiles.value = distinctProfiles
+                    val ownRemote = distinctProfiles.firstOrNull { it.userId == currentUserId }
+                        ?: if (cleanEmail != null) distinctProfiles.firstOrNull { it.email.equals(cleanEmail, ignoreCase = true) } else null
+                        ?: if (cleanPhone != null) distinctProfiles.firstOrNull { MomiSupabaseSchema.normalizePhoneE164(it.phone) == cleanPhone } else null
                     if (ownRemote != null) {
                         val hydratedOwn = ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
                             remote = ownRemote,
@@ -5208,7 +5213,7 @@ class MomiViewModel(
                                 )
                             }
                         }
-                    }
+                    }.distinctBy { it.id }
                     supaPosts.value = mergedPosts
                     cachedRawPosts.value = mergedPosts
                     cachedAppContext?.let { ctx ->
@@ -5241,21 +5246,24 @@ class MomiViewModel(
                             }
                         }
                         addAll(validServerStories)
-                    }
+                    }.distinctBy { it.id }
                     supaStories.value = validStories
                     cachedStories.value = validStories
                 }
                 if ("market_products" !in failed) {
-                    supaProducts.value = bundle.products
-                    cachedProducts.value = bundle.products
+                    val distinctProducts = bundle.products.distinctBy { it.id }
+                    supaProducts.value = distinctProducts
+                    cachedProducts.value = distinctProducts
                 }
                 if ("merchants" !in failed) {
-                    supaMerchants.value = bundle.merchants
-                    cachedMerchants.value = bundle.merchants
+                    val distinctMerchants = bundle.merchants.distinctBy { it.userId }
+                    supaMerchants.value = distinctMerchants
+                    cachedMerchants.value = distinctMerchants
                 }
                 if ("live_streams" !in failed) {
-                    supaLiveStreams.value = bundle.liveStreams
-                    cachedLiveStreams.value = bundle.liveStreams
+                    val distinctStreams = bundle.liveStreams.distinctBy { it.id }
+                    supaLiveStreams.value = distinctStreams
+                    cachedLiveStreams.value = distinctStreams
                 }
 
                 if ("follows" !in failed) {
@@ -5292,25 +5300,29 @@ class MomiViewModel(
                 }
 
                 if ("notifications" !in failed) {
-                    supaNotifications.value = bundle.notifications
-                    cachedNotifications.value = bundle.notifications
+                    val distinctNotifs = bundle.notifications.distinctBy { it.id }
+                    supaNotifications.value = distinctNotifs
+                    cachedNotifications.value = distinctNotifs
                 }
                 if ("threads" !in failed) {
-                    supaThreads.value = bundle.threads
-                    cachedThreads.value = bundle.threads
+                    val distinctThreads = bundle.threads.distinctBy { it.id }
+                    supaThreads.value = distinctThreads
+                    cachedThreads.value = distinctThreads
                 }
                 if ("market_orders" !in failed) {
-                    supaOrders.value = bundle.orders
-                    cachedOrders.value = bundle.orders
+                    val distinctOrders = bundle.orders.distinctBy { it.id }
+                    supaOrders.value = distinctOrders
+                    cachedOrders.value = distinctOrders
                 }
-                if ("pages" !in failed) supaPages.value = bundle.pages
+                if ("pages" !in failed) supaPages.value = bundle.pages.distinctBy { it.id }
                 if ("page_follows" !in failed) supaPageFollowedIds.value = bundle.pageFollowedIds
-                if ("groups" !in failed) supaGroups.value = bundle.groups
+                if ("groups" !in failed) supaGroups.value = bundle.groups.distinctBy { it.id }
                 if ("group_members" !in failed) supaGroupJoinedIds.value = bundle.groupJoinedIds
                 if ("showcase_accounts" !in failed) supaShowcaseAccounts.value = bundle.showcaseAccounts
                 if ("content_reports" !in failed && (bundle.reports.isNotEmpty() || isOwnerAccount)) {
-                    supaContentReports.value = bundle.reports
-                    cachedContentReports.value = bundle.reports
+                    val distinctReports = bundle.reports.distinctBy { it.id }
+                    supaContentReports.value = distinctReports
+                    cachedContentReports.value = distinctReports
                 }
                 bundle.wallet?.let { remoteW ->
                     val resolvedW = if (isOwnerAccount && (remoteW.balance <= 0L || remoteW.totalPurchased <= 0L)) {
@@ -5334,7 +5346,11 @@ class MomiViewModel(
                 }
                 supabaseClient.fetchPkrPaymentConfig()?.let { remoteCfg ->
                     _pkrPaymentConfig.value = remoteCfg
-                    cachedAppContext?.let { ctx -> AppearancePrefs.savePkrPaymentConfig(ctx, remoteCfg) }
+                    cachedAppContext?.let { ctx ->
+                        withContext(Dispatchers.IO) {
+                            AppearancePrefs.savePkrPaymentConfig(ctx, remoteCfg)
+                        }
+                    }
                 }
                 if (isOwnerAccount) {
                     refreshAdminCreditControlData()
@@ -5439,30 +5455,36 @@ class MomiViewModel(
                 if (cachedProfile.value == null) {
                     cachedProfile.value = safeProf
                 }
-                if (supaProfiles.value.none { it.userId == safeProf.userId }) {
-                    supaProfiles.update { listOf(safeProf) + it }
+                supaProfiles.update { existing ->
+                    if (existing.none { it.userId == safeProf.userId }) {
+                        (listOf(safeProf) + existing).distinctBy { it.userId }
+                    } else {
+                        existing
+                    }
                 }
             }
         }
         AppearancePrefs.loadCachedFeedPostsJson(context)?.let { jsonStr ->
-            val restoredPosts = parsePostsFromJson(jsonStr)
+            val restoredPosts = parsePostsFromJson(jsonStr).distinctBy { it.id }
             if (restoredPosts.isNotEmpty() && cachedRawPosts.value.isEmpty()) {
                 cachedRawPosts.value = restoredPosts
-                if (supaPosts.value.isEmpty()) {
-                    supaPosts.value = restoredPosts
+                supaPosts.update { current ->
+                    if (current.isEmpty()) restoredPosts else current
                 }
             }
         }
         AppearancePrefs.loadLudoLeaderboardJson(context)?.let { jsonStr ->
             val restoredLudo = com.example.data.model.LudoLeaderboardStore.parse(jsonStr)
             if (restoredLudo.isNotEmpty()) {
-                _ludoLeaderboard.value = com.example.data.model.LudoLeaderboardStore.merge(
-                    local = _ludoLeaderboard.value,
-                    remote = restoredLudo
-                )
+                _ludoLeaderboard.update { current ->
+                    com.example.data.model.LudoLeaderboardStore.merge(
+                        local = current,
+                        remote = restoredLudo
+                    )
+                }
             }
         }
-        AppearancePrefs.loadPkrPaymentConfig(context)?.let { savedPkr ->
+        AppearancePrefs.loadPkrPaymentConfig(context).let { savedPkr ->
             _pkrPaymentConfig.value = savedPkr
         }
     }

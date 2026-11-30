@@ -222,9 +222,10 @@ fun LiveViewerScreen(
                 )
             )
     ) {
-        if (showingVideoFrame && decodedFrameBitmap != null) {
+        val frameBitmap = decodedFrameBitmap
+        if (showingVideoFrame && frameBitmap != null) {
             Image(
-                bitmap = decodedFrameBitmap!!,
+                bitmap = frameBitmap,
                 contentDescription = "Live broadcast from @${stream?.username ?: "creator"}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

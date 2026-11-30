@@ -493,7 +493,7 @@ fun GoLiveScreen(
             }
         }
 
-        if (cameraError != null) {
+        cameraError?.let { errText ->
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -503,7 +503,7 @@ fun GoLiveScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Text(
-                    text = cameraError!!,
+                    text = errText,
                     color = Color.White,
                     style = MaterialTheme.typography.bodyMedium
                 )

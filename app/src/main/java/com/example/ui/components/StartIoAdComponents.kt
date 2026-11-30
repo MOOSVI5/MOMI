@@ -783,21 +783,27 @@ private fun AdMobSponsoredCard(
                             factory = { ctx ->
                                 FrameLayout(ctx).apply {
                                     MomiStartIoSession.updateAdMob("$tagPrefix requesting...")
-                                    val adView = AdView(ctx).apply {
-                                        setAdSize(adSize)
-                                        adUnitId = unitId
-                                        adListener = object : AdListener() {
-                                            override fun onAdLoaded() {
-                                                isLoaded = true
-                                                MomiStartIoSession.updateAdMob("$tagPrefix loaded")
-                                            }
+                                    val adView = runCatching {
+                                        AdView(ctx).apply {
+                                            setAdSize(adSize)
+                                            adUnitId = unitId
+                                            adListener = object : AdListener() {
+                                                override fun onAdLoaded() {
+                                                    isLoaded = true
+                                                    MomiStartIoSession.updateAdMob("$tagPrefix loaded")
+                                                }
 
-                                            override fun onAdFailedToLoad(error: LoadAdError) {
-                                                isLoaded = false
-                                                MomiStartIoSession.updateAdMob("No fill (${error.code}) — falling back")
-                                                onFailedToFill()
+                                                override fun onAdFailedToLoad(error: LoadAdError) {
+                                                    isLoaded = false
+                                                    MomiStartIoSession.updateAdMob("No fill (${error.code}) — falling back")
+                                                    onFailedToFill()
+                                                }
                                             }
                                         }
+                                    }.getOrElse { err ->
+                                        MomiStartIoSession.updateAdMob("Init error: ${err.message ?: "webview"}")
+                                        post { onFailedToFill() }
+                                        return@apply
                                     }
                                     addView(
                                         adView,
@@ -838,10 +844,14 @@ private fun StartIoNativeSponsoredPostCard(
     modifier: Modifier = Modifier
 ) {
     val iconBitmap = remember(nativeAd) {
-        nativeAd.secondaryImageBitmap?.asImageBitmap()
+        runCatching {
+            nativeAd.secondaryImageBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
+        }.getOrNull()
     }
     val creativeBitmap = remember(nativeAd) {
-        nativeAd.imageBitmap?.asImageBitmap()
+        runCatching {
+            nativeAd.imageBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
+        }.getOrNull()
     }
     var registeredView by remember(nativeAd) { mutableStateOf<View?>(null) }
 
@@ -1008,9 +1018,12 @@ private fun StartIoNativeSponsoredPostCard(
                     FrameLayout(ctx).apply {
                         isClickable = true
                         isFocusable = true
-                        nativeAd.registerViewForInteraction(this)
+                        runCatching { nativeAd.registerViewForInteraction(this) }
                         registeredView = this
                     }
+                },
+                onRelease = {
+                    runCatching { nativeAd.unregisterView() }
                 },
                 modifier = Modifier.matchParentSize()
             )
@@ -1110,38 +1123,47 @@ private fun StartIoMrecSponsoredCard(
                                         mrecLoaded = false
                                         mrecFailed = true
                                     }
-                                    val mrec = Mrec(hostActivity, object : BannerListener {
-                                        override fun onReceiveAd(banner: View) {
-                                            mainHandler.post {
-                                                (banner as? BannerStandard)?.let {
-                                                    protectBannerStandardWebViews(it, onRendererGone)
+                                    val mrec = runCatching {
+                                        Mrec(hostActivity, object : BannerListener {
+                                            override fun onReceiveAd(banner: View) {
+                                                mainHandler.post {
+                                                    (banner as? BannerStandard)?.let {
+                                                        protectBannerStandardWebViews(it, onRendererGone)
+                                                    }
+                                                    runCatching { (banner as? Mrec)?.showBanner() }
+                                                    if (hasRenderedAdWebContent(banner)) {
+                                                        MomiStartIoSession.updateMrec("Loaded (300x250)")
+                                                        mrecFailed = false
+                                                        mrecLoaded = true
+                                                    } else {
+                                                        MomiStartIoSession.updateMrec("Blank MREC — falling back")
+                                                        mrecLoaded = false
+                                                        mrecFailed = true
+                                                    }
                                                 }
-                                                runCatching { (banner as? Mrec)?.showBanner() }
-                                                if (hasRenderedAdWebContent(banner)) {
-                                                    MomiStartIoSession.updateMrec("Loaded (300x250)")
-                                                    mrecFailed = false
-                                                    mrecLoaded = true
-                                                } else {
-                                                    MomiStartIoSession.updateMrec("Blank MREC — falling back")
+                                            }
+
+                                            override fun onFailedToReceiveAd(banner: View?) {
+                                                MomiStartIoSession.updateMrec("No fill — trying 320x50 Banner")
+                                                mainHandler.post {
                                                     mrecLoaded = false
                                                     mrecFailed = true
                                                 }
                                             }
-                                        }
 
-                                        override fun onFailedToReceiveAd(banner: View?) {
-                                            MomiStartIoSession.updateMrec("No fill — trying 320x50 Banner")
-                                            mainHandler.post {
-                                                mrecLoaded = false
-                                                mrecFailed = true
-                                            }
+                                            override fun onImpression(banner: View?) = Unit
+                                            override fun onClick(banner: View?) = Unit
+                                        })
+                                    }.getOrElse {
+                                        MomiStartIoSession.updateMrec("MREC skipped — falling back")
+                                        mainHandler.post {
+                                            mrecLoaded = false
+                                            mrecFailed = true
                                         }
-
-                                        override fun onImpression(banner: View?) = Unit
-                                        override fun onClick(banner: View?) = Unit
-                                    })
+                                        return@apply
+                                    }
                                     setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                    attachBannerWebViewProtector(mrec, mainHandler, onRendererGone)
+                                    runCatching { attachBannerWebViewProtector(mrec, mainHandler, onRendererGone) }
                                     addView(
                                         mrec,
                                         FrameLayout.LayoutParams(
@@ -1152,7 +1174,10 @@ private fun StartIoMrecSponsoredCard(
                                     )
                                     post {
                                         MomiStartIoSession.updateMrec("Requesting 300x250...")
-                                        runCatching { mrec.loadAd(300, 250) }
+                                        runCatching { mrec.loadAd(300, 250) }.onFailure {
+                                            mrecLoaded = false
+                                            mrecFailed = true
+                                        }
                                     }
                                 }
                             },
@@ -1235,37 +1260,46 @@ private fun StartIoStandardFeedBannerCard(
                                         onFailed()
                                     }
                                     val hostCtx = ctx.findActivity() ?: ctx
-                                    val banner = Banner(hostCtx, object : BannerListener {
-                                        override fun onReceiveAd(banner: View) {
-                                            mainHandler.post {
-                                                (banner as? BannerStandard)?.let {
-                                                    protectBannerStandardWebViews(it, onRendererGone)
+                                    val banner = runCatching {
+                                        Banner(hostCtx, object : BannerListener {
+                                            override fun onReceiveAd(banner: View) {
+                                                mainHandler.post {
+                                                    (banner as? BannerStandard)?.let {
+                                                        protectBannerStandardWebViews(it, onRendererGone)
+                                                    }
+                                                    runCatching { (banner as? Banner)?.showBanner() }
+                                                    if (hasRenderedAdWebContent(banner)) {
+                                                        MomiStartIoSession.updateBanner("Loaded (Feed 320x50)")
+                                                        bannerLoaded = true
+                                                    } else {
+                                                        MomiStartIoSession.updateBanner("Blank banner — falling back")
+                                                        bannerLoaded = false
+                                                        onFailed()
+                                                    }
                                                 }
-                                                runCatching { (banner as? Banner)?.showBanner() }
-                                                if (hasRenderedAdWebContent(banner)) {
-                                                    MomiStartIoSession.updateBanner("Loaded (Feed 320x50)")
-                                                    bannerLoaded = true
-                                                } else {
-                                                    MomiStartIoSession.updateBanner("Blank banner — falling back")
+                                            }
+
+                                            override fun onFailedToReceiveAd(banner: View?) {
+                                                MomiStartIoSession.updateBanner("No fill (Feed 320x50)")
+                                                mainHandler.post {
                                                     bannerLoaded = false
                                                     onFailed()
                                                 }
                                             }
-                                        }
 
-                                        override fun onFailedToReceiveAd(banner: View?) {
-                                            MomiStartIoSession.updateBanner("No fill (Feed 320x50)")
-                                            mainHandler.post {
-                                                bannerLoaded = false
-                                                onFailed()
-                                            }
+                                            override fun onImpression(banner: View?) = Unit
+                                            override fun onClick(banner: View?) = Unit
+                                        })
+                                    }.getOrElse {
+                                        MomiStartIoSession.updateBanner("Banner skipped")
+                                        mainHandler.post {
+                                            bannerLoaded = false
+                                            onFailed()
                                         }
-
-                                        override fun onImpression(banner: View?) = Unit
-                                        override fun onClick(banner: View?) = Unit
-                                    })
+                                        return@apply
+                                    }
                                     setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                    attachBannerWebViewProtector(banner, mainHandler, onRendererGone)
+                                    runCatching { attachBannerWebViewProtector(banner, mainHandler, onRendererGone) }
                                     addView(
                                         banner,
                                         FrameLayout.LayoutParams(
@@ -1276,7 +1310,10 @@ private fun StartIoStandardFeedBannerCard(
                                     )
                                     post {
                                         MomiStartIoSession.updateBanner("Requesting Feed 320x50...")
-                                        runCatching { banner.loadAd(320, 50) }
+                                        runCatching { banner.loadAd(320, 50) }.onFailure {
+                                            bannerLoaded = false
+                                            onFailed()
+                                        }
                                     }
                                 }
                             },
@@ -1435,21 +1472,27 @@ private fun AdMobAnchoredStrip(
                 AndroidView(
                     factory = { ctx ->
                         FrameLayout(ctx).apply {
-                            val adView = AdView(ctx).apply {
-                                setAdSize(AdSize.BANNER)
-                                adUnitId = unitId
-                                adListener = object : AdListener() {
-                                    override fun onAdLoaded() {
-                                        isLoaded = true
-                                        MomiStartIoSession.updateAdMob("Banner loaded (320x50)")
-                                    }
+                            val adView = runCatching {
+                                AdView(ctx).apply {
+                                    setAdSize(AdSize.BANNER)
+                                    adUnitId = unitId
+                                    adListener = object : AdListener() {
+                                        override fun onAdLoaded() {
+                                            isLoaded = true
+                                            MomiStartIoSession.updateAdMob("Banner loaded (320x50)")
+                                        }
 
-                                    override fun onAdFailedToLoad(error: LoadAdError) {
-                                        isLoaded = false
-                                        MomiStartIoSession.updateAdMob("Banner no fill (${error.code})")
-                                        onFailedToFill()
+                                        override fun onAdFailedToLoad(error: LoadAdError) {
+                                            isLoaded = false
+                                            MomiStartIoSession.updateAdMob("Banner no fill (${error.code})")
+                                            onFailedToFill()
+                                        }
                                     }
                                 }
+                            }.getOrElse {
+                                MomiStartIoSession.updateAdMob("Banner skipped")
+                                post { onFailedToFill() }
+                                return@apply
                             }
                             addView(
                                 adView,
@@ -1525,37 +1568,46 @@ private fun StartIoAnchoredStrip(
                                 onFailedToFill()
                             }
                             val hostCtx = ctx.findActivity() ?: ctx
-                            val banner = Banner(hostCtx, object : BannerListener {
-                                override fun onReceiveAd(banner: View) {
-                                    mainHandler.post {
-                                        (banner as? BannerStandard)?.let {
-                                            protectBannerStandardWebViews(it, onRendererGone)
+                            val banner = runCatching {
+                                Banner(hostCtx, object : BannerListener {
+                                    override fun onReceiveAd(banner: View) {
+                                        mainHandler.post {
+                                            (banner as? BannerStandard)?.let {
+                                                protectBannerStandardWebViews(it, onRendererGone)
+                                            }
+                                            runCatching { (banner as? Banner)?.showBanner() }
+                                            if (hasRenderedAdWebContent(banner)) {
+                                                MomiStartIoSession.updateBanner("Loaded ($statusLabel)")
+                                                isLoaded = true
+                                            } else {
+                                                MomiStartIoSession.updateBanner("Blank banner ($statusLabel)")
+                                                isLoaded = false
+                                                onFailedToFill()
+                                            }
                                         }
-                                        runCatching { (banner as? Banner)?.showBanner() }
-                                        if (hasRenderedAdWebContent(banner)) {
-                                            MomiStartIoSession.updateBanner("Loaded ($statusLabel)")
-                                            isLoaded = true
-                                        } else {
-                                            MomiStartIoSession.updateBanner("Blank banner ($statusLabel)")
+                                    }
+
+                                    override fun onFailedToReceiveAd(banner: View?) {
+                                        MomiStartIoSession.updateBanner("No fill ($statusLabel)")
+                                        mainHandler.post {
                                             isLoaded = false
                                             onFailedToFill()
                                         }
                                     }
-                                }
 
-                                override fun onFailedToReceiveAd(banner: View?) {
-                                    MomiStartIoSession.updateBanner("No fill ($statusLabel)")
-                                    mainHandler.post {
-                                        isLoaded = false
-                                        onFailedToFill()
-                                    }
+                                    override fun onImpression(banner: View?) = Unit
+                                    override fun onClick(banner: View?) = Unit
+                                })
+                            }.getOrElse {
+                                MomiStartIoSession.updateBanner("Banner skipped ($statusLabel)")
+                                mainHandler.post {
+                                    isLoaded = false
+                                    onFailedToFill()
                                 }
-
-                                override fun onImpression(banner: View?) = Unit
-                                override fun onClick(banner: View?) = Unit
-                            })
+                                return@apply
+                            }
                             setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                            attachBannerWebViewProtector(banner, mainHandler, onRendererGone)
+                            runCatching { attachBannerWebViewProtector(banner, mainHandler, onRendererGone) }
                             addView(
                                 banner,
                                 FrameLayout.LayoutParams(
@@ -1566,7 +1618,10 @@ private fun StartIoAnchoredStrip(
                             )
                             post {
                                 MomiStartIoSession.updateBanner("Requesting $statusLabel...")
-                                runCatching { banner.loadAd(320, 50) }
+                                runCatching { banner.loadAd(320, 50) }.onFailure {
+                                    isLoaded = false
+                                    onFailedToFill()
+                                }
                             }
                         }
                     },

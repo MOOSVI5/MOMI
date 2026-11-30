@@ -868,7 +868,7 @@ class MomiSupabaseClient(
                     latest.accessToken
                 }
             }
-            val refreshed = refreshSession(rt)
+            val refreshed = refreshSessionLocked(rt)
             refreshed.getOrNull()?.let { fresh ->
                 return@withLock fresh.accessToken
             }
@@ -1412,6 +1412,19 @@ class MomiSupabaseClient(
     }
 
     suspend fun refreshSession(refreshToken: String): Result<SupabaseAuthSession> =
+        refreshMutex.withLock {
+            val latest = activeSession
+            if (latest != null &&
+                latest.refreshToken.isNotBlank() &&
+                latest.refreshToken != refreshToken &&
+                !MomiSupabaseSchema.isJwtExpiredOrExpiringSoon(latest.accessToken)
+            ) {
+                return@withLock Result.success(latest)
+            }
+            refreshSessionLocked(refreshToken)
+        }
+
+    private suspend fun refreshSessionLocked(refreshToken: String): Result<SupabaseAuthSession> =
         withContext(Dispatchers.IO) {
             if (!isConfigured() || refreshToken.isBlank()) {
                 return@withContext Result.failure(IllegalStateException("Cannot refresh Supabase session."))

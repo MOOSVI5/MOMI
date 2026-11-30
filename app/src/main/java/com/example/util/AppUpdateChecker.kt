@@ -118,11 +118,12 @@ object AppUpdateChecker {
                     if (verCmp != 0) verCmp else a.remoteBuildNumber.compareTo(b.remoteBuildNumber)
                 }
 
-                if (bestUpdate == null && candidates.isEmpty() && lastFailure != null) {
+                val failure = lastFailure
+                if (bestUpdate == null && candidates.isEmpty() && failure != null) {
                     // Still succeed cleanly if at least one remote check responded without a newer version;
                     // only fail when ALL network checks errored and no supabase update existed.
                     if (supabaseConfig == null) {
-                        return@withContext Result.failure(lastFailure!!)
+                        return@withContext Result.failure(failure)
                     }
                 }
 

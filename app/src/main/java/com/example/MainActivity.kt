@@ -205,29 +205,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        MomiAlertNotifier.ensureChannel(this)
+        runCatching { MomiAlertNotifier.ensureChannel(this) }
         latestIncomingIntent.value = intent
-
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching {
-                MobileAds.initialize(this@MainActivity) {
-                    MomiStartIoSession.updateAdMob("SDK initialized")
-                }
-            }.onFailure { err ->
-                MomiStartIoSession.updateAdMob("Init skipped: ${err.message ?: "error"}")
-            }
-        }
-
-        runCatching {
-            StartAppSDK.setTestAdsEnabled(BuildConfig.DEBUG)
-            StartAppSDK.initParams(this, BuildConfig.STARTIO_APP_ID)
-                .setReturnAdsEnabled(false)
-                .setCallback {
-                    MomiStartIoSession.markInitialized("SDK initialized")
-                }
-                .init()
-            MomiStartIoSession.scheduleFallbackReady()
-        }
 
         setContent {
             var themePreference by remember { mutableStateOf(AppearancePrefs.loadThemePreference(this)) }
@@ -243,6 +222,32 @@ class MainActivity : ComponentActivity() {
                     onThemePreferenceChange = { themePreference = it },
                     onColorSchemeChange = { appColorScheme = it }
                 )
+            }
+        }
+
+        // Defer Ad SDK initialization until after the first frame is posted on the main thread
+        // using applicationContext (never Activity on Dispatchers.IO) so cold start cannot crash or stall.
+        window.decorView.post {
+            val appCtx = applicationContext
+            runCatching {
+                MobileAds.initialize(appCtx) {
+                    MomiStartIoSession.updateAdMob("SDK initialized")
+                }
+            }.onFailure { err ->
+                MomiStartIoSession.updateAdMob("Init skipped: ${err.message ?: "error"}")
+            }
+
+            runCatching {
+                StartAppSDK.setTestAdsEnabled(BuildConfig.DEBUG)
+                StartAppSDK.initParams(appCtx, BuildConfig.STARTIO_APP_ID)
+                    .setReturnAdsEnabled(false)
+                    .setCallback {
+                        MomiStartIoSession.markInitialized("SDK initialized")
+                    }
+                    .init()
+                MomiStartIoSession.scheduleFallbackReady()
+            }.onFailure {
+                MomiStartIoSession.markInitialized("SDK skipped")
             }
         }
     }
@@ -1988,10 +1993,12 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 private fun shareText(context: Context, subject: String, text: String) {
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, subject)
-        putExtra(Intent.EXTRA_TEXT, text)
+    runCatching {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share via"))
     }
-    context.startActivity(Intent.createChooser(intent, "Share via"))
 }

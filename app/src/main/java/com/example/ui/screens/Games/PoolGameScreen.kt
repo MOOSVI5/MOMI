@@ -817,18 +817,19 @@ fun PoolGameScreen(
                                     sx = sx,
                                     sy = sy
                                 )
-                            } else if (strikeCueProgress > 0f && activeStrikeCueBall != null) {
-                                // Animated forward strike lunge on release!
-                                val sc = activeStrikeCueBall!!
-                                drawPoolCueStick(
-                                    cueX = sc.x,
-                                    cueY = sc.y,
-                                    dirX = strikeDir.x,
-                                    dirY = strikeDir.y,
-                                    pullBackOffset = PoolEngine.BALL_RADIUS * (1.1f + strikeCueProgress * 2.2f),
-                                    sx = sx,
-                                    sy = sy
-                                )
+                            } else if (strikeCueProgress > 0f) {
+                                activeStrikeCueBall?.let { sc ->
+                                    // Animated forward strike lunge on release!
+                                    drawPoolCueStick(
+                                        cueX = sc.x,
+                                        cueY = sc.y,
+                                        dirX = strikeDir.x,
+                                        dirY = strikeDir.y,
+                                        pullBackOffset = PoolEngine.BALL_RADIUS * (1.1f + strikeCueProgress * 2.2f),
+                                        sx = sx,
+                                        sy = sy
+                                    )
+                                }
                             }
 
                             // 7. True 3D Numbered Pool Balls (clipped stripes + radial sphere lighting + real numbers)

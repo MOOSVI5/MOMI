@@ -136,39 +136,43 @@ fun MomiMusicAudioPlayer(
     val currentPlayableMusicUri = playableMusicUri
     if (currentPlayableMusicUri != null && isPlaying) {
         val audioPlayer = remember(currentPlayableMusicUri) {
-            ExoPlayer.Builder(context)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                        .build(),
-                    false
-                )
-                .build()
-                .apply {
-                    repeatMode = Player.REPEAT_MODE_ONE
-                    setMediaItem(MediaItem.fromUri(currentPlayableMusicUri))
-                    prepare()
-                    playWhenReady = true
-                }
+            runCatching {
+                ExoPlayer.Builder(context)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                            .build(),
+                        false
+                    )
+                    .build()
+                    .apply {
+                        repeatMode = Player.REPEAT_MODE_ONE
+                        setMediaItem(MediaItem.fromUri(currentPlayableMusicUri))
+                        prepare()
+                        playWhenReady = true
+                    }
+            }.getOrNull()
         }
 
-        LaunchedEffect(audioPlayer, isMuted) {
-            audioPlayer.volume = if (isMuted) 0f else 1f
-        }
-
-        DisposableEffect(lifecycleOwner, audioPlayer) {
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> audioPlayer.pause()
-                    Lifecycle.Event.ON_RESUME -> audioPlayer.play()
-                    else -> Unit
-                }
+        if (audioPlayer != null) {
+            LaunchedEffect(audioPlayer, isMuted) {
+                audioPlayer.volume = if (isMuted) 0f else 1f
             }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-                audioPlayer.release()
+
+            DisposableEffect(lifecycleOwner, audioPlayer) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> runCatching { audioPlayer.pause() }
+                        Lifecycle.Event.ON_RESUME -> runCatching { audioPlayer.play() }
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                    runCatching { audioPlayer.release() }
+                }
             }
         }
     }
@@ -373,32 +377,13 @@ fun MomiVideoPlayer(
         val shouldHoldPlayer = activeUri != null && !playbackFailed && (isPlaying || debouncedPrebuffer)
         if (shouldHoldPlayer) {
             val exoPlayer = remember(activeUri, retryNonce) {
-                ExoPlayer.Builder(context)
-                    .setLoadControl(buildFeedVideoLoadControl())
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(C.USAGE_MEDIA)
-                            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                            .build(),
-                        false
-                    )
-                    .build()
-                    .apply {
-                        repeatMode = Player.REPEAT_MODE_ONE
-                        playWhenReady = isPlaying && !currentUserPaused
-                        setMediaItem(MediaItem.fromUri(activeUri))
-                        prepare()
-                    }
-            }
-            var firstFrameRendered by remember(exoPlayer) { mutableStateOf(false) }
-
-            val musicPlayer = remember(playableMusicUri, retryNonce) {
-                playableMusicUri?.let { uri ->
+                runCatching {
                     ExoPlayer.Builder(context)
+                        .setLoadControl(buildFeedVideoLoadControl())
                         .setAudioAttributes(
                             AudioAttributes.Builder()
                                 .setUsage(C.USAGE_MEDIA)
-                                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                                 .build(),
                             false
                         )
@@ -406,9 +391,37 @@ fun MomiVideoPlayer(
                         .apply {
                             repeatMode = Player.REPEAT_MODE_ONE
                             playWhenReady = isPlaying && !currentUserPaused
-                            setMediaItem(MediaItem.fromUri(uri))
+                            setMediaItem(MediaItem.fromUri(activeUri))
                             prepare()
                         }
+                }.getOrNull()
+            }
+            if (exoPlayer == null) {
+                LaunchedEffect(activeUri, retryNonce) {
+                    playbackFailed = true
+                }
+            } else {
+            var firstFrameRendered by remember(exoPlayer) { mutableStateOf(false) }
+
+            val musicPlayer = remember(playableMusicUri, retryNonce) {
+                playableMusicUri?.let { uri ->
+                    runCatching {
+                        ExoPlayer.Builder(context)
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(C.USAGE_MEDIA)
+                                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                                    .build(),
+                                false
+                            )
+                            .build()
+                            .apply {
+                                repeatMode = Player.REPEAT_MODE_ONE
+                                playWhenReady = isPlaying && !currentUserPaused
+                                setMediaItem(MediaItem.fromUri(uri))
+                                prepare()
+                            }
+                    }.getOrNull()
                 }
             }
 
@@ -630,8 +643,8 @@ fun MomiVideoPlayer(
                     }
                     lifecycleOwner.lifecycle.removeObserver(observer)
                     exoPlayer.removeListener(playerListener)
-                    exoPlayer.release()
-                    musicPlayer?.release()
+                    runCatching { exoPlayer.release() }
+                    runCatching { musicPlayer?.release() }
                 }
             }
 
@@ -697,6 +710,7 @@ fun MomiVideoPlayer(
                         modifier = Modifier.align(Alignment.BottomStart)
                     )
                 }
+            }
             }
         }
         if (!isPlaying && activeUri != null && !playbackFailed) {

@@ -152,10 +152,12 @@ fun CommunitiesScreen(
     if (openPage != null || openGroup != null) {
         val isPage = openPage != null
         val communityTitle = openPage?.name ?: openGroup?.name.orEmpty()
-        val communitySubtitle = if (isPage) {
-            "@${openPage!!.handle} · ${openPage.category} · ${MediaAssets.formatCompactCount(openPage.followersCount)} followers"
-        } else {
-            "${openGroup!!.category} · ${openGroup.privacy.lowercase().replaceFirstChar { it.uppercase() }} Group · ${MediaAssets.formatCompactCount(openGroup.membersCount)} members"
+        val communitySubtitle = when {
+            openPage != null ->
+                "@${openPage.handle} · ${openPage.category} · ${MediaAssets.formatCompactCount(openPage.followersCount)} followers"
+            openGroup != null ->
+                "${openGroup.category} · ${openGroup.privacy.lowercase().replaceFirstChar { it.uppercase() }} Group · ${MediaAssets.formatCompactCount(openGroup.membersCount)} members"
+            else -> ""
         }
         val communityBio = openPage?.bio ?: openGroup?.description.orEmpty()
         val communityCoverKey = openPage?.coverKey ?: openGroup?.coverKey ?: "img_post_coastal"

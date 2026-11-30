@@ -29,28 +29,32 @@ object MomiAlertNotifier {
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val existing = manager.getNotificationChannel(CHANNEL_ID)
-        if (existing != null) return
+        runCatching {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val existing = manager.getNotificationChannel(CHANNEL_ID)
+            if (existing != null) return
 
-        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        val audioAttrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
+            val soundUri = runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) }.getOrNull()
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
 
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            CHANNEL_NAME,
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Alerts and notification sounds for new messages, activity, and gifts on Momi"
-            enableLights(true)
-            enableVibration(true)
-            setVibrationPattern(vibrationPattern)
-            setSound(soundUri, audioAttrs)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alerts and notification sounds for new messages, activity, and gifts on Momi"
+                enableLights(true)
+                enableVibration(true)
+                setVibrationPattern(vibrationPattern)
+                if (soundUri != null) {
+                    setSound(soundUri, audioAttrs)
+                }
+            }
+            manager.createNotificationChannel(channel)
         }
-        manager.createNotificationChannel(channel)
     }
 
     fun canPostNotifications(context: Context): Boolean {
@@ -115,44 +119,46 @@ object MomiAlertNotifier {
         route: String? = null,
         soundEnabled: Boolean = true
     ) {
-        ensureChannel(context)
-        if (soundEnabled) {
-            playAlertSound(context)
-        }
-        if (!canPostNotifications(context)) return
-
-        val launchIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (!route.isNullOrBlank()) {
-                putExtra(EXTRA_ALERT_ROUTE, route)
-            }
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            notificationId,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title.ifBlank { "Momi" })
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-
-        if (soundEnabled) {
-            builder
-                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
-                .setVibrate(vibrationPattern)
-        } else {
-            builder.setSilent(true)
-        }
-
         runCatching {
+            ensureChannel(context)
+            if (soundEnabled) {
+                playAlertSound(context)
+            }
+            if (!canPostNotifications(context)) return
+
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (!route.isNullOrBlank()) {
+                    putExtra(EXTRA_ALERT_ROUTE, route)
+                }
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                notificationId,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title.ifBlank { "Momi" })
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+
+            if (soundEnabled) {
+                val defaultUri = runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) }.getOrNull()
+                if (defaultUri != null) {
+                    builder.setSound(defaultUri)
+                }
+                builder.setVibrate(vibrationPattern)
+            } else {
+                builder.setSilent(true)
+            }
+
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         }
     }

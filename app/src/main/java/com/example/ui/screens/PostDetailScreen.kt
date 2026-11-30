@@ -224,7 +224,7 @@ fun PostDetailScreen(
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(chapters, key = { it.startMs }) { ch ->
+                                items(chapters.distinctBy { it.startMs }, key = { it.startMs }) { ch ->
                                     val isSelected = chapterSeekMs == ch.startMs
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
