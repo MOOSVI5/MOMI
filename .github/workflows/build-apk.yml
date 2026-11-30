@@ -124,7 +124,7 @@ jobs:
           echo "apk_file=Momi-v${VERSION_NAME}.apk" >> "$GITHUB_OUTPUT"
 
       - name: Upload Release APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: momi-release-apk
           path: release-assets/*.apk
