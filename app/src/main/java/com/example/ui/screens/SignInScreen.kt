@@ -100,7 +100,8 @@ fun SignInScreen(
     var pendingWhatsAppPhone by remember { mutableStateOf<String?>(null) }
     var whatsappOtpInput by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {        isAutoChecking = false
+        if (true) return@LaunchedEffect
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
