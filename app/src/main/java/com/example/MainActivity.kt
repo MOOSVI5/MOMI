@@ -239,6 +239,7 @@ class MainActivity : ComponentActivity() {
             }
 
             runCatching {
+                StartAppSDK.setUserConsent(appCtx, "pas", System.currentTimeMillis(), true)
                 StartAppSDK.setTestAdsEnabled(BuildConfig.DEBUG)
                 StartAppSDK.initParams(appCtx, BuildConfig.STARTIO_APP_ID)
                     .setReturnAdsEnabled(false)
