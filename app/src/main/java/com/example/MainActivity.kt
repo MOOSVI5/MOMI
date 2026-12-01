@@ -636,6 +636,7 @@ private fun LumaApp(
 
     val activeCommentPostId by viewModel.activeCommentPostId.collectAsStateWithLifecycle()
     val activeComments by viewModel.activeComments.collectAsStateWithLifecycle()
+    val commentsByPost by viewModel.commentsByPost.collectAsStateWithLifecycle()
 
     LaunchedEffect(errorMessage) {
         val message = errorMessage ?: return@LaunchedEffect
@@ -920,7 +921,13 @@ private fun LumaApp(
                                 onViewsClick = { post -> engagersSheetState = post to 1 },
                                 onAuthorClick = { userId, username, isShowcase ->
                                     openUserProfile(userId, username, isShowcase)
-                                }
+                                },
+                                currentUserId = viewModel.currentUserId,
+                                commentsByPost = commentsByPost,
+                                onSubmitComment = { post, text -> viewModel.submitComment(post.id, text) },
+                                onDeleteComment = { post, comment -> viewModel.deleteComment(post.id, comment) },
+                                onToggleCommentLike = { post, comment -> viewModel.toggleCommentLike(post.id, comment) },
+                                onExpandComments = { post -> viewModel.loadCommentsForPost(post.id) }
                             )
                         }
 
@@ -1453,7 +1460,13 @@ private fun LumaApp(
                                 onViewsClick = { post -> engagersSheetState = post to 1 },
                                 onAuthorClick = { uid, uname, isShowcase ->
                                     openUserProfile(uid, uname, isShowcase)
-                                }
+                                },
+                                currentUser = profile,
+                                commentsByPost = commentsByPost,
+                                onSubmitComment = { post, text -> viewModel.submitComment(post.id, text) },
+                                onDeleteComment = { post, comment -> viewModel.deleteComment(post.id, comment) },
+                                onToggleCommentLike = { post, comment -> viewModel.toggleCommentLike(post.id, comment) },
+                                onExpandComments = { post -> viewModel.loadCommentsForPost(post.id) }
                             )
                         }
 
@@ -1650,7 +1663,16 @@ private fun LumaApp(
                                     viewModel.adminSetPostRecommended(p, recommended)
                                 },
                                 onLikesClick = { p -> engagersSheetState = p to 0 },
-                                onViewsClick = { p -> engagersSheetState = p to 1 }
+                                onViewsClick = { p -> engagersSheetState = p to 1 },
+                                currentUser = profile,
+                                comments = commentsByPost[postId].orEmpty(),
+                                onSubmitComment = { p, text -> viewModel.submitComment(p.id, text) },
+                                onDeleteComment = { p, comment -> viewModel.deleteComment(p.id, comment) },
+                                onToggleCommentLike = { p, comment -> viewModel.toggleCommentLike(p.id, comment) },
+                                onExpandComments = { p -> viewModel.loadCommentsForPost(p.id) },
+                                onCommentAuthorClick = { uid, username ->
+                                    openUserProfile(uid, username, uid.startsWith("showcase_"))
+                                }
                             )
                         }
 
@@ -1945,9 +1967,11 @@ private fun LumaApp(
         CommentsBottomSheet(
             comments = activeComments,
             currentUser = profile,
+            currentUserId = viewModel.currentUserId,
             onDismiss = viewModel::closeComments,
             onSubmitComment = viewModel::submitComment,
             onToggleCommentLike = viewModel::toggleCommentLike,
+            onDeleteComment = viewModel::deleteComment,
             onAuthorClick = { userId, username ->
                 openUserProfile(userId, username, false)
             }

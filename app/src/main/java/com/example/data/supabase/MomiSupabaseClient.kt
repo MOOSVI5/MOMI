@@ -110,6 +110,8 @@ data class SupabaseFeedBundle(
     val groups: List<MomiGroup> = emptyList(),
     val groupJoinedIds: Set<String> = emptySet(),
     val showcaseAccounts: List<ShowcaseAccount> = emptyList(),
+    val commentsByPost: Map<String, List<Comment>> = emptyMap(),
+    val commentsFetchedCount: Int = 0,
     val failedTables: Set<String> = emptySet()
 )
 
@@ -2409,7 +2411,8 @@ class MomiSupabaseClient(
                 txJson,
                 reportsJson,
                 pageFollowsJson,
-                groupMembersJson
+                groupMembersJson,
+                commentsJson
             ) = coroutineScope {
                 suspend fun fetchTracked(tableName: String, url: String, strict: Boolean = false): JSONArray {
                     val res = fetchJsonArrayWithStatus(url, strict = strict)
@@ -2428,6 +2431,7 @@ class MomiSupabaseClient(
                 val pagesDef = async { fetchTracked("pages", "$baseUrl/rest/v1/pages?select=*&order=created_at.desc&limit=60") }
                 val groupsDef = async { fetchTracked("groups", "$baseUrl/rest/v1/groups?select=*&order=created_at.desc&limit=60") }
                 val showcaseDef = async { fetchTracked("showcase_accounts", "$baseUrl/rest/v1/showcase_accounts?select=*&limit=50") }
+                val commentsDef = async { fetchTracked("comments", "$baseUrl/rest/v1/comments?select=*&order=created_at.desc&limit=400") }
                 val pubEngDef = async {
                     fetchTracked("public_engagements", "$baseUrl/rest/v1/user_interactions?select=user_id,target_type,target_id&target_type=in.(LIKED_POST,VIEWED_POST)&limit=1000")
                 }
@@ -2463,7 +2467,8 @@ class MomiSupabaseClient(
                     tx = txDef?.await() ?: JSONArray(),
                     reports = reportsDef?.await() ?: JSONArray(),
                     pageFollows = pageFollowsDef?.await() ?: JSONArray(),
-                    groupMembers = groupMembersDef?.await() ?: JSONArray()
+                    groupMembers = groupMembersDef?.await() ?: JSONArray(),
+                    comments = commentsDef.await()
                 )
             }
 
@@ -2585,6 +2590,8 @@ class MomiSupabaseClient(
                 groups = parseGroups(groupsJson),
                 groupJoinedIds = groupJoinedIds,
                 showcaseAccounts = parseShowcaseAccounts(showcaseJson),
+                commentsByPost = parseCommentsByPost(commentsJson),
+                commentsFetchedCount = commentsJson.length(),
                 failedTables = failedTables.toSet()
             )
         }
@@ -3762,7 +3769,8 @@ class MomiSupabaseClient(
             authorAvatarKey = o.optString("author_avatar_key", "avatar_aria"),
             text = o.optString("text"),
             likesCount = o.optLong("likes_count", 0L),
-            createdAt = parseIsoTimestamp(o.optString("created_at"))
+            createdAt = parseIsoTimestamp(o.optString("created_at")),
+            postId = o.optString("post_id")
         )
     }
 
@@ -3771,6 +3779,20 @@ class MomiSupabaseClient(
             val o = arr.optJSONObject(i) ?: continue
             parseCommentRecord(o)?.let { add(it) }
         }
+    }
+
+    internal fun parseCommentsByPost(arr: JSONArray): Map<String, List<Comment>> {
+        val grouped = linkedMapOf<String, MutableList<Comment>>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val comment = parseCommentRecord(o) ?: continue
+            val postId = comment.postId.trim()
+            if (postId.isNotBlank()) {
+                grouped.getOrPut(postId) { mutableListOf() }.add(comment)
+            }
+        }
+        // Feed query orders created_at.desc to fetch newest comments globally; reverse per post for chronological order
+        return grouped.mapValues { (_, list) -> list.asReversed().toList() }
     }
 
     internal fun parseStoryRecord(
@@ -4280,7 +4302,8 @@ class MomiSupabaseClient(
         val tx: JSONArray,
         val reports: JSONArray,
         val pageFollows: JSONArray,
-        val groupMembers: JSONArray
+        val groupMembers: JSONArray,
+        val comments: JSONArray
     )
 
     companion object {

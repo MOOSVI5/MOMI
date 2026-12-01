@@ -78,7 +78,9 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.Comment
 import com.example.data.model.Post
+import com.example.data.model.UserProfile
 import com.example.util.MediaAssets
 import kotlinx.coroutines.delay
 
@@ -115,6 +117,14 @@ fun PostCard(
     onReportPost: (() -> Unit)? = null,
     onCommunityClick: (() -> Unit)? = null,
     onAuthorClick: () -> Unit = {},
+    comments: List<Comment> = emptyList(),
+    currentUser: UserProfile? = null,
+    currentUserId: String = currentUser?.userId.orEmpty(),
+    onSubmitComment: ((String) -> Unit)? = null,
+    onDeleteComment: ((Comment) -> Unit)? = null,
+    onToggleCommentLike: ((Comment) -> Unit)? = null,
+    onExpandComments: (() -> Unit)? = null,
+    onCommentAuthorClick: ((userId: String, username: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showDoubleTapHeart by remember { mutableStateOf(false) }
@@ -892,7 +902,21 @@ fun PostCard(
                 }
             }
 
-            if (post.commentsCount > 0) {
+            if (onSubmitComment != null) {
+                InlinePostCommentsSection(
+                    postId = post.id,
+                    comments = comments,
+                    totalCommentsCount = post.commentsCount,
+                    currentUser = currentUser,
+                    currentUserId = currentUserId,
+                    isDetailMode = isDetailMode,
+                    onSubmitComment = onSubmitComment,
+                    onDeleteComment = onDeleteComment,
+                    onToggleCommentLike = onToggleCommentLike,
+                    onExpandComments = onExpandComments,
+                    onAuthorClick = onCommentAuthorClick ?: { _, _ -> }
+                )
+            } else if (post.commentsCount > 0) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "View all ${post.commentsCount} comments",

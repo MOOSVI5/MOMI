@@ -287,6 +287,13 @@ class SupabasePrimaryBackend(
             }
     }
 
+    suspend fun deleteComment(postId: String, commentId: String, newCommentsCount: Long): Result<Unit> {
+        return client.deleteRows("comments", "id=eq.${urlEncode(commentId)}")
+            .mapCatching {
+                updatePostCounts(postId, commentsCount = newCommentsCount)
+            }
+    }
+
     suspend fun setCommentLikes(commentId: String, likesCount: Long): Result<Unit> =
         client.patchRows("comments", "id=eq.${urlEncode(commentId)}", mapOf("likes_count" to likesCount.coerceAtLeast(0L)))
 

@@ -53,7 +53,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.Comment
 import com.example.data.model.Post
+import com.example.data.model.UserProfile
 import com.example.ui.components.LumaAvatar
 import com.example.ui.components.PostCard
 import com.example.ui.components.PostMediaImage
@@ -84,6 +86,13 @@ fun PostDetailScreen(
     isAdminViewActive: Boolean = false,
     onBoostPost: (Post) -> Unit = {},
     onToggleRecommendedPost: (Post, Boolean) -> Unit = { _, _ -> },
+    currentUser: UserProfile? = null,
+    comments: List<Comment> = emptyList(),
+    onSubmitComment: (Post, String) -> Unit = { _, _ -> },
+    onDeleteComment: (Post, Comment) -> Unit = { _, _ -> },
+    onToggleCommentLike: (Post, Comment) -> Unit = { _, _ -> },
+    onExpandComments: (Post) -> Unit = {},
+    onCommentAuthorClick: (userId: String, username: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -194,7 +203,15 @@ fun PostDetailScreen(
                         onDeletePost = {
                             onDeletePost(post)
                             onBack()
-                        }
+                        },
+                        comments = comments,
+                        currentUser = currentUser,
+                        currentUserId = currentUserId,
+                        onSubmitComment = { text -> onSubmitComment(post, text) },
+                        onDeleteComment = { comment -> onDeleteComment(post, comment) },
+                        onToggleCommentLike = { comment -> onToggleCommentLike(post, comment) },
+                        onExpandComments = { onExpandComments(post) },
+                        onCommentAuthorClick = onCommentAuthorClick
                     )
                 }
 

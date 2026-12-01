@@ -1232,4 +1232,58 @@ class SupabaseMigrationTest {
         assertEquals(50_000L, parsedAdmin.resultingBalance)
         assertEquals("Owner Reserve Set", parsedAdmin.note)
     }
+
+    @Test
+    fun feedInlineCommentsModelSchemaAndSupabaseWiringAreConsistent() {
+        val comment = com.example.data.model.Comment(
+            id = "cmt_101",
+            userId = "u_1",
+            authorUsername = "ali.momi",
+            authorAvatarKey = "avatar_aria",
+            text = "Great shot!",
+            likesCount = 3L,
+            postId = "post_abc"
+        )
+        assertEquals("post_abc", comment.postId)
+
+        val row = MomiSupabaseSchema.toCommentRow(
+            postId = comment.postId,
+            comment = comment
+        )
+        assertEquals("cmt_101", row["id"])
+        assertEquals("post_abc", row["post_id"])
+        assertEquals("u_1", row["user_id"])
+        assertEquals("ali.momi", row["author_username"])
+        assertEquals("Great shot!", row["text"])
+        assertEquals(3L, row["likes_count"])
+
+        val bundle = com.example.data.supabase.SupabaseFeedBundle(
+            commentsByPost = mapOf("post_abc" to listOf(comment)),
+            commentsFetchedCount = 1
+        )
+        assertEquals(1, bundle.commentsByPost["post_abc"]?.size)
+        assertEquals("cmt_101", bundle.commentsByPost["post_abc"]?.first()?.id)
+
+        val clientSource = listOf(
+            java.io.File("app/src/main/java/com/example/data/supabase/MomiSupabaseClient.kt"),
+            java.io.File("src/main/java/com/example/data/supabase/MomiSupabaseClient.kt")
+        ).firstOrNull { it.exists() }?.readText().orEmpty()
+        assertTrue(clientSource.contains("internal fun parseCommentsByPost("))
+        assertTrue(clientSource.contains("""postId = o.optString("post_id")"""))
+
+        val backendSource = listOf(
+            java.io.File("app/src/main/java/com/example/data/supabase/SupabasePrimaryBackend.kt"),
+            java.io.File("src/main/java/com/example/data/supabase/SupabasePrimaryBackend.kt")
+        ).firstOrNull { it.exists() }?.readText().orEmpty()
+        assertTrue(backendSource.contains("suspend fun deleteComment("))
+        assertTrue(backendSource.contains("""client.deleteRows("comments""""))
+
+        val vmSource = listOf(
+            java.io.File("app/src/main/java/com/example/ui/viewmodel/MomiViewModel.kt"),
+            java.io.File("src/main/java/com/example/ui/viewmodel/MomiViewModel.kt")
+        ).firstOrNull { it.exists() }?.readText().orEmpty()
+        assertTrue(vmSource.contains("val commentsByPost: StateFlow<Map<String, List<Comment>>>"))
+        assertTrue(vmSource.contains("fun deleteComment(postId: String, comment: Comment)"))
+        assertTrue(vmSource.contains("if (comment.userId != currentUserId) return"))
+    }
 }

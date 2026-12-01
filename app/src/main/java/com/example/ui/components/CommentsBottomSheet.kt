@@ -22,7 +22,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,6 +35,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -55,13 +59,16 @@ import com.example.util.MediaAssets
 fun CommentsBottomSheet(
     comments: List<Comment>,
     currentUser: UserProfile?,
+    currentUserId: String = currentUser?.userId.orEmpty(),
     onDismiss: () -> Unit,
     onSubmitComment: (String) -> Unit,
     onToggleCommentLike: (Comment) -> Unit,
+    onDeleteComment: ((Comment) -> Unit)? = null,
     onAuthorClick: (userId: String, username: String) -> Unit = { _, _ -> }
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var commentText by remember { mutableStateOf("") }
+    var pendingDeleteComment by remember { mutableStateOf<Comment?>(null) }
 
     fun submitCurrent() {
         val text = commentText.trim()
@@ -175,24 +182,45 @@ fun CommentsBottomSheet(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                IconButton(
-                                    onClick = { onToggleCommentLike(comment) },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (onDeleteComment != null &&
+                                    comment.userId == currentUserId &&
+                                    currentUserId.isNotBlank() &&
+                                    !comment.id.startsWith("pending_")
                                 ) {
-                                    Icon(
-                                        imageVector = if (comment.isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                        contentDescription = "Like comment",
-                                        tint = if (comment.isLiked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    IconButton(
+                                        onClick = { pendingDeleteComment = comment },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("delete_sheet_comment_${comment.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = "Delete comment",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
-                                if (comment.likesCount > 0) {
-                                    Text(
-                                        text = comment.likesCount.toString(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    IconButton(
+                                        onClick = { onToggleCommentLike(comment) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = if (comment.isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                            contentDescription = "Like comment",
+                                            tint = if (comment.isLiked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    if (comment.likesCount > 0) {
+                                        Text(
+                                            text = comment.likesCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -262,5 +290,35 @@ fun CommentsBottomSheet(
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
+    }
+
+    pendingDeleteComment?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteComment = null },
+            title = { Text("Delete comment?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "This will permanently remove your comment.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteComment = null
+                        onDeleteComment?.invoke(target)
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_sheet_comment_button")
+                ) {
+                    Text("Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteComment = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

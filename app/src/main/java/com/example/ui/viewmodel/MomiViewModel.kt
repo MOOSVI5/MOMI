@@ -295,6 +295,8 @@ class MomiViewModel(
     private val pendingCreatedPosts = ConcurrentHashMap<String, Pair<Post, Long>>()
     private val pendingCreatedStories = ConcurrentHashMap<String, Pair<Story, Long>>()
     private val pendingDeletedPostIds = ConcurrentHashMap<String, Long>()
+    private val pendingDeletedCommentIds = ConcurrentHashMap<String, Long>()
+    private val pendingCommentCountOverrides = ConcurrentHashMap<String, Pair<Long, Long>>()
     @Volatile private var pendingProfileOverride: Pair<UserProfile, Long>? = null
     @Volatile private var avatarExplicitlyRemoved: Boolean = false
     @Volatile private var lastSavedProfileJson: String? = null
@@ -927,7 +929,7 @@ class MomiViewModel(
             when (type) {
                 "INSERT" -> {
                     val newComment = event.recordJson?.let { supabaseClient.parseCommentRecord(it) }
-                    if (newComment != null) {
+                    if (newComment != null && !pendingDeletedCommentIds.containsKey(newComment.id)) {
                         var insertedNew = false
                         supaCommentsByPost.update { map ->
                             val existing = map[postId].orEmpty()
@@ -953,7 +955,7 @@ class MomiViewModel(
                 }
                 "UPDATE" -> {
                     val updated = event.recordJson?.let { supabaseClient.parseCommentRecord(it) }
-                    if (updated != null) {
+                    if (updated != null && !pendingDeletedCommentIds.containsKey(updated.id)) {
                         supaCommentsByPost.update { map ->
                             val existing = map[postId].orEmpty()
                             val idx = existing.indexOfFirst { it.id == updated.id }
@@ -976,7 +978,8 @@ class MomiViewModel(
                             val existing = map[postId].orEmpty()
                             if (existing.any { it.id == deletedCommentId }) {
                                 removed = true
-                                map + (postId to existing.filterNot { it.id == deletedCommentId })
+                                val remaining = existing.filterNot { it.id == deletedCommentId }
+                                if (remaining.isEmpty()) map - postId else map + (postId to remaining)
                             } else {
                                 map
                             }
@@ -1384,6 +1387,9 @@ class MomiViewModel(
             val serverBookmarked = base.bookmarked.contains(post.id)
             val desiredBookmarked = bookmarkOverrides[post.id] ?: serverBookmarked
             val pendingCount = pendingComments[post.id]?.size?.toLong() ?: 0L
+            val overrideCommentCount = pendingCommentCountOverrides[post.id]?.first
+            val loadedCommentCount = supaCommentsByPost.value[post.id]?.size?.toLong() ?: 0L
+            val baseCommentsCount = overrideCommentCount ?: maxOf(post.commentsCount, loadedCommentCount)
 
             post.copy(
                 authorUsername = if (isShowcase) (starter?.username ?: post.authorUsername) else (authorProfile?.username?.ifBlank { post.authorUsername } ?: post.authorUsername),
@@ -1394,7 +1400,7 @@ class MomiViewModel(
                 authorVerified = if (isShowcase) (starter?.isVerified ?: post.authorVerified) else (authorProfile?.isVerified ?: post.authorVerified),
                 isLiked = desiredLiked,
                 likesCount = (post.likesCount + likeDelta).coerceAtLeast(0L),
-                commentsCount = (post.commentsCount + pendingCount).coerceAtLeast(0L),
+                commentsCount = (baseCommentsCount + pendingCount).coerceAtLeast(0L),
                 isBookmarked = desiredBookmarked,
                 isFollowingAuthor = !isShowcase && (post.userId == currentUserId || base.following.contains(post.userId))
             )
@@ -1660,7 +1666,10 @@ class MomiViewModel(
         }
         while (true) {
             supabaseClient.fetchComments(postId).onSuccess { remote ->
-                supaCommentsByPost.update { it + (postId to remote) }
+                val filtered = remote.filterNot { pendingDeletedCommentIds.containsKey(it.id) }
+                supaCommentsByPost.update { map ->
+                    if (filtered.isEmpty()) map - postId else map + (postId to filtered)
+                }
             }
             emit(supaCommentsByPost.value[postId].orEmpty())
             val waitMs = if (realtimeClient.connectionState.value.state == SupabaseRealtimeConnectionState.CONNECTED) {
@@ -1672,41 +1681,43 @@ class MomiViewModel(
         }
     }
 
-    val activeComments: StateFlow<List<Comment>> = _activeCommentPostId
-        .flatMapLatest { postId ->
-            if (postId == null) {
-                flowOf(emptyList())
-            } else {
-                combine(
-                    observeSupabaseCommentsFlow(postId),
-                    supaCommentsByPost.map { it[postId].orEmpty() },
-                    allProfiles,
-                    likedCommentIds,
-                    optimisticCommentLikes,
-                    optimisticCommentsByPost,
-                    showcaseAccounts
-                ) { values ->
-                    @Suppress("UNCHECKED_CAST")
-                    val comments = (values[1] as List<Comment>).ifEmpty { values[0] as List<Comment> }
-                    @Suppress("UNCHECKED_CAST")
-                    val profiles = values[2] as List<UserProfile>
-                    @Suppress("UNCHECKED_CAST")
-                    val liked = values[3] as Set<String>
-                    @Suppress("UNCHECKED_CAST")
-                    val likeOverrides = values[4] as Map<String, Boolean>
-                    @Suppress("UNCHECKED_CAST")
-                    val pendingMap = values[5] as Map<String, List<Comment>>
-                    @Suppress("UNCHECKED_CAST")
-                    val starters = values[6] as List<ShowcaseAccount>
-                    val profilesByUid = profiles.associateBy { it.userId }
-                    val startersByUsername = starters.associateBy { it.username.lowercase() }
-                    val pending = pendingMap[postId].orEmpty()
-                    val filteredPending = pending.filter { opt ->
-                        comments.none { remote ->
-                            remote.userId == opt.userId && remote.text == opt.text
-                        }
+    val commentsByPost: StateFlow<Map<String, List<Comment>>> = combine(
+        supaCommentsByPost,
+        allProfiles,
+        likedCommentIds,
+        optimisticCommentLikes,
+        optimisticCommentsByPost,
+        showcaseAccounts
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val rawMap = values[0] as Map<String, List<Comment>>
+        @Suppress("UNCHECKED_CAST")
+        val profiles = values[1] as List<UserProfile>
+        @Suppress("UNCHECKED_CAST")
+        val liked = values[2] as Set<String>
+        @Suppress("UNCHECKED_CAST")
+        val likeOverrides = values[3] as Map<String, Boolean>
+        @Suppress("UNCHECKED_CAST")
+        val pendingMap = values[4] as Map<String, List<Comment>>
+        @Suppress("UNCHECKED_CAST")
+        val starters = values[5] as List<ShowcaseAccount>
+
+        val profilesByUid = profiles.associateBy { it.userId }
+        val startersByUsername = starters.associateBy { it.username.lowercase() }
+        val allPostIds = (rawMap.keys + pendingMap.keys).toSet()
+
+        buildMap {
+            allPostIds.forEach { postId ->
+                val comments = rawMap[postId].orEmpty()
+                val pending = pendingMap[postId].orEmpty()
+                val filteredPending = pending.filter { opt ->
+                    comments.none { remote ->
+                        remote.userId == opt.userId && remote.text == opt.text
                     }
-                    (comments + filteredPending).distinctBy { it.id }.map { comment ->
+                }
+                val enriched = (comments + filteredPending)
+                    .distinctBy { it.id }
+                    .map { comment ->
                         val serverLiked = liked.contains(comment.id)
                         val desiredLiked = likeOverrides[comment.id] ?: serverLiked
                         val likeDelta = when {
@@ -1718,16 +1729,38 @@ class MomiViewModel(
                         val starter = if (isShowcaseCmt) startersByUsername[comment.authorUsername.lowercase()] else null
                         val prof = if (isShowcaseCmt) null else profilesByUid[comment.userId]
                         comment.copy(
+                            postId = comment.postId.ifBlank { postId },
                             authorAvatarUrl = starter?.avatarUrl ?: prof?.avatarUrl ?: comment.authorAvatarUrl,
                             authorAvatarData = if (isShowcaseCmt) null else prof?.avatarData,
                             isLiked = desiredLiked,
                             likesCount = (comment.likesCount + likeDelta).coerceAtLeast(0L)
                         )
                     }
+                if (enriched.isNotEmpty()) {
+                    put(postId, enriched)
+                }
+            }
+        }
+    }.catch { error ->
+        val root = unwrapOrRethrowCancellation(error)
+        Log.w(TAG, "Error combining feed comments", root)
+        emit(emptyMap())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    val activeComments: StateFlow<List<Comment>> = _activeCommentPostId
+        .flatMapLatest { postId ->
+            if (postId == null) {
+                flowOf(emptyList())
+            } else {
+                combine(
+                    observeSupabaseCommentsFlow(postId),
+                    commentsByPost
+                ) { _, byPost ->
+                    byPost[postId].orEmpty()
                 }.catch { error ->
                     val root = unwrapOrRethrowCancellation(error)
                     Log.w(TAG, "Error observing comments", root)
-                    emit(emptyList())
+                    emit(commentsByPost.value[postId].orEmpty())
                 }
             }
         }
@@ -2240,10 +2273,27 @@ class MomiViewModel(
         _activeCommentPostId.value = null
     }
 
+    fun loadCommentsForPost(postId: String) {
+        if (postId.isBlank() || !supabaseClient.isConfigured()) return
+        viewModelScope.launch {
+            supabaseClient.fetchComments(postId).onSuccess { remote ->
+                val filtered = remote.filterNot { pendingDeletedCommentIds.containsKey(it.id) }
+                supaCommentsByPost.update { map ->
+                    if (filtered.isEmpty()) map - postId else map + (postId to filtered)
+                }
+            }
+        }
+    }
+
     fun submitComment(text: String) {
         val postId = _activeCommentPostId.value ?: return
+        submitComment(postId, text)
+    }
+
+    fun submitComment(postId: String, text: String) {
+        if (postId.isBlank()) return
         val post = allPosts.value.firstOrNull { it.id == postId }
-            ?: activePostForComments.value
+            ?: activePostForComments.value?.takeIf { it.id == postId }
             ?: Post(id = postId)
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
@@ -2259,7 +2309,8 @@ class MomiViewModel(
             text = trimmed.take(500),
             likesCount = 0L,
             isLiked = false,
-            createdAt = Timestamp.now()
+            createdAt = Timestamp.now(),
+            postId = postId
         )
         optimisticCommentsByPost.update { map ->
             map + (postId to (map[postId].orEmpty() + tempComment))
@@ -2275,14 +2326,17 @@ class MomiViewModel(
                 text = trimmed.take(500),
                 likesCount = 0L,
                 isLiked = false,
-                createdAt = Timestamp.now()
+                createdAt = Timestamp.now(),
+                postId = postId
             )
-            val nextCount = post.commentsCount + 1L
+            val existingCount = supaCommentsByPost.value[postId]?.size?.toLong() ?: 0L
+            val nextCount = maxOf(post.commentsCount, existingCount) + 1L
+            pendingCommentCountOverrides[postId] = nextCount to (System.currentTimeMillis() + MUTATION_PROTECTION_MS)
             supabaseBackend.addComment(postId, currentProfile, comment, nextCount)
                 .onSuccess {
                     supaCommentsByPost.update { map -> map + (postId to (map[postId].orEmpty() + comment)) }
                     supaPosts.update { list -> list.map { if (it.id == postId) it.copy(commentsCount = nextCount) else it } }
-                    if (post.userId != currentUserId && !post.id.startsWith("showcase_")) {
+                    if (post.userId != currentUserId && post.userId.isNotBlank() && !post.id.startsWith("showcase_")) {
                         supabaseBackend.sendNotification(
                             NotificationItem(
                                 id = "cmt_${comment.id}",
@@ -2305,6 +2359,7 @@ class MomiViewModel(
                     }
                 }
                 .onFailure { err ->
+                    pendingCommentCountOverrides.remove(postId)
                     optimisticCommentsByPost.update { map ->
                         val remaining = map[postId].orEmpty().filterNot { it.id == tempComment.id }
                         if (remaining.isEmpty()) map - postId else map + (postId to remaining)
@@ -2314,9 +2369,60 @@ class MomiViewModel(
         }
     }
 
+    fun deleteComment(comment: Comment) {
+        val postId = comment.postId.ifBlank { _activeCommentPostId.value.orEmpty() }
+        if (postId.isBlank()) return
+        deleteComment(postId, comment)
+    }
+
+    fun deleteComment(postId: String, comment: Comment) {
+        if (postId.isBlank() || comment.id.isBlank() || comment.id.startsWith("pending_")) return
+        if (comment.userId != currentUserId) return
+
+        val post = allPosts.value.firstOrNull { it.id == postId }
+            ?: activePostForComments.value?.takeIf { it.id == postId }
+        val previousForPost = supaCommentsByPost.value[postId].orEmpty()
+        val previousCount = post?.commentsCount ?: previousForPost.size.toLong()
+        val remainingList = previousForPost.filterNot { it.id == comment.id }
+        val nextCount = maxOf((previousCount - 1L).coerceAtLeast(0L), remainingList.size.toLong())
+
+        pendingDeletedCommentIds[comment.id] = System.currentTimeMillis() + MUTATION_PROTECTION_MS
+        pendingCommentCountOverrides[postId] = nextCount to (System.currentTimeMillis() + MUTATION_PROTECTION_MS)
+
+        supaCommentsByPost.update { map ->
+            if (remainingList.isEmpty()) map - postId else map + (postId to remainingList)
+        }
+        supaPosts.update { list ->
+            list.map { if (it.id == postId) it.copy(commentsCount = nextCount) else it }
+        }
+
+        viewModelScope.launch {
+            supabaseBackend.deleteComment(postId, comment.id, nextCount)
+                .onSuccess {
+                    _statusNotice.value = "Comment deleted"
+                }
+                .onFailure { err ->
+                    pendingDeletedCommentIds.remove(comment.id)
+                    pendingCommentCountOverrides.remove(postId)
+                    supaCommentsByPost.update { map ->
+                        if (previousForPost.isEmpty()) map else map + (postId to previousForPost)
+                    }
+                    supaPosts.update { list ->
+                        list.map { if (it.id == postId) it.copy(commentsCount = previousCount) else it }
+                    }
+                    _errorMessage.value = unwrapErrorMessage(err, "Could not delete comment")
+                }
+        }
+    }
+
     fun toggleCommentLike(comment: Comment) {
-        val postId = _activeCommentPostId.value ?: return
-        if (comment.id.startsWith("pending_")) return
+        val postId = comment.postId.ifBlank { _activeCommentPostId.value.orEmpty() }
+        if (postId.isBlank()) return
+        toggleCommentLike(postId, comment)
+    }
+
+    fun toggleCommentLike(postId: String, comment: Comment) {
+        if (postId.isBlank() || comment.id.startsWith("pending_")) return
         val nextLiked = !comment.isLiked
         optimisticCommentLikes.update { it + (comment.id to nextLiked) }
         viewModelScope.launch {
@@ -5120,6 +5226,8 @@ class MomiViewModel(
                 pendingCreatedPosts.entries.removeIf { it.value.second <= nowMs }
                 pendingCreatedStories.entries.removeIf { it.value.second <= nowMs }
                 pendingDeletedPostIds.entries.removeIf { it.value <= nowMs }
+                pendingDeletedCommentIds.entries.removeIf { it.value <= nowMs }
+                pendingCommentCountOverrides.entries.removeIf { it.value.second <= nowMs }
                 if ((pendingProfileOverride?.second ?: 0L) <= nowMs) {
                     pendingProfileOverride = null
                 }
@@ -5205,10 +5313,12 @@ class MomiViewModel(
                             if (!pendingDeletedPostIds.containsKey(post.id)) {
                                 val minV = pendingMinViews[post.id]?.first ?: 0L
                                 val minL = pendingMinLikes[post.id]?.first ?: 0L
+                                val overrideC = pendingCommentCountOverrides[post.id]?.first
                                 add(
                                     post.copy(
                                         viewsCount = maxOf(post.viewsCount, minV),
-                                        likesCount = maxOf(post.likesCount, minL)
+                                        likesCount = maxOf(post.likesCount, minL),
+                                        commentsCount = overrideC ?: post.commentsCount
                                     )
                                 )
                             }
@@ -5319,6 +5429,29 @@ class MomiViewModel(
                 if ("groups" !in failed) supaGroups.value = bundle.groups.distinctBy { it.id }
                 if ("group_members" !in failed) supaGroupJoinedIds.value = bundle.groupJoinedIds
                 if ("showcase_accounts" !in failed) supaShowcaseAccounts.value = bundle.showcaseAccounts
+                if ("comments" !in failed) {
+                    val serverMap = bundle.commentsByPost
+                    val currentMap = supaCommentsByPost.value
+                    val fullHistoryLoaded = bundle.commentsFetchedCount < 400
+                    val nextMap = linkedMapOf<String, List<Comment>>()
+                    val candidatePostIds = (currentMap.keys + serverMap.keys).toSet()
+                    candidatePostIds.forEach { pid ->
+                        val serverForPost = serverMap[pid]?.filterNot { pendingDeletedCommentIds.containsKey(it.id) }
+                        val existingForPost = currentMap[pid].orEmpty().filterNot { pendingDeletedCommentIds.containsKey(it.id) }
+                        val mergedForPost = when {
+                            serverForPost != null && fullHistoryLoaded -> serverForPost
+                            serverForPost != null -> (existingForPost + serverForPost)
+                                .distinctBy { it.id }
+                                .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+                            fullHistoryLoaded -> emptyList()
+                            else -> existingForPost
+                        }
+                        if (mergedForPost.isNotEmpty()) {
+                            nextMap[pid] = mergedForPost
+                        }
+                    }
+                    supaCommentsByPost.value = nextMap
+                }
                 if ("content_reports" !in failed && (bundle.reports.isNotEmpty() || isOwnerAccount)) {
                     val distinctReports = bundle.reports.distinctBy { it.id }
                     supaContentReports.value = distinctReports

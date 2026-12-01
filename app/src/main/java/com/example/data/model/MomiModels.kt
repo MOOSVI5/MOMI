@@ -209,7 +209,8 @@ data class Comment(
     val likesCount: Long = 0L,
     val isLiked: Boolean = false,
     val createdAt: Timestamp? = null,
-    val updatedAt: Timestamp? = null
+    val updatedAt: Timestamp? = null,
+    val postId: String = ""
 )
 
 data class Story(

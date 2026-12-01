@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AdMonetizationConfig
+import com.example.data.model.Comment
 import com.example.data.model.LiveStream
 import com.example.data.model.Post
 import com.example.data.model.Story
@@ -121,6 +122,12 @@ fun HomeScreen(
     onLikesClick: (Post) -> Unit = {},
     onViewsClick: (Post) -> Unit = {},
     onAuthorClick: (userId: String, username: String, isShowcase: Boolean) -> Unit,
+    currentUserId: String = profile?.userId.orEmpty(),
+    commentsByPost: Map<String, List<Comment>> = emptyMap(),
+    onSubmitComment: (Post, String) -> Unit = { _, _ -> },
+    onDeleteComment: (Post, Comment) -> Unit = { _, _ -> },
+    onToggleCommentLike: (Post, Comment) -> Unit = { _, _ -> },
+    onExpandComments: (Post) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var feedFilter by remember { mutableStateOf("For You") }
@@ -776,6 +783,16 @@ fun HomeScreen(
                                 post.authorUsername,
                                 isShowcasePost
                             )
+                        },
+                        comments = commentsByPost[post.id].orEmpty(),
+                        currentUser = profile,
+                        currentUserId = currentUserId,
+                        onSubmitComment = { text -> onSubmitComment(post, text) },
+                        onDeleteComment = { comment -> onDeleteComment(post, comment) },
+                        onToggleCommentLike = { comment -> onToggleCommentLike(post, comment) },
+                        onExpandComments = { onExpandComments(post) },
+                        onCommentAuthorClick = { uid, username ->
+                            onAuthorClick(uid, username, uid.startsWith("showcase_"))
                         }
                     )
                     if (index == 0 && suggestedCreators.isNotEmpty()) {

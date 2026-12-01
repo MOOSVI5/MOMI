@@ -59,9 +59,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.Comment
 import com.example.data.model.MomiGroup
 import com.example.data.model.MomiPage
 import com.example.data.model.Post
+import com.example.data.model.UserProfile
 import com.example.ui.components.PostCard
 import com.example.ui.components.PostMediaImage
 import com.example.util.MediaAssets
@@ -99,6 +101,12 @@ fun CommunitiesScreen(
     onAuthorClick: (userId: String, username: String, isShowcase: Boolean) -> Unit,
     onLikesClick: (Post) -> Unit = {},
     onViewsClick: (Post) -> Unit = {},
+    currentUser: UserProfile? = null,
+    commentsByPost: Map<String, List<Comment>> = emptyMap(),
+    onSubmitComment: (Post, String) -> Unit = { _, _ -> },
+    onDeleteComment: (Post, Comment) -> Unit = { _, _ -> },
+    onToggleCommentLike: (Post, Comment) -> Unit = { _, _ -> },
+    onExpandComments: (Post) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -334,6 +342,16 @@ fun CommunitiesScreen(
                             onViewsClick = { onViewsClick(post) },
                             onAuthorClick = {
                                 onAuthorClick(post.userId, post.authorUsername, post.id.startsWith("showcase_"))
+                            },
+                            comments = commentsByPost[post.id].orEmpty(),
+                            currentUser = currentUser,
+                            currentUserId = currentUserId,
+                            onSubmitComment = { text -> onSubmitComment(post, text) },
+                            onDeleteComment = { comment -> onDeleteComment(post, comment) },
+                            onToggleCommentLike = { comment -> onToggleCommentLike(post, comment) },
+                            onExpandComments = { onExpandComments(post) },
+                            onCommentAuthorClick = { uid, username ->
+                                onAuthorClick(uid, username, uid.startsWith("showcase_"))
                             }
                         )
                     }

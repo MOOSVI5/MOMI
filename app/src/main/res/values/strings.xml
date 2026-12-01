@@ -39,5 +39,13 @@
     <string name="video_preview_opt_cd">View video resolution, frame rate, and estimated size after transcoding</string>
     <string name="nav_games">Games</string>
     <string name="games_title">Momi Arcade</string>
+    <string name="write_comment_placeholder">Write a comment...</string>
+    <string name="hide_comments_action">Hide comments</string>
+    <string name="delete_comment_title">Delete comment?</string>
+    <string name="delete_comment_message">This will permanently remove your comment.</string>
+    <string name="delete_action">Delete</string>
+    <string name="cancel_action">Cancel</string>
+    <string name="delete_comment_cd">Delete comment</string>
+    <string name="like_comment_cd">Like comment</string>
 </resources>
 
