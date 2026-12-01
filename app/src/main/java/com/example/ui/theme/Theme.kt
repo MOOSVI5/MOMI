@@ -280,15 +280,17 @@ object AppearancePrefs {
     }
 
     fun loadSupabaseSessionRaw(context: Context): List<String?>? {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val access = prefs.getString(KEY_SUPA_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() } ?: return null
-        val userId = prefs.getString(KEY_SUPA_USER_ID, null)?.takeIf { it.isNotBlank() } ?: return null
-        val refresh = prefs.getString(KEY_SUPA_REFRESH_TOKEN, null).orEmpty()
-        val email = prefs.getString(KEY_SUPA_EMAIL, null)
-        val displayName = prefs.getString(KEY_SUPA_DISPLAY_NAME, null)
-        val avatarUrl = prefs.getString(KEY_SUPA_AVATAR_URL, null)
-        val phone = prefs.getString(KEY_SUPA_PHONE, null)
-        return listOf(access, refresh, userId, email, displayName, avatarUrl, phone)
+        return runCatching {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val access = prefs.getString(KEY_SUPA_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() } ?: return null
+            val userId = prefs.getString(KEY_SUPA_USER_ID, null)?.takeIf { it.isNotBlank() } ?: return null
+            val refresh = prefs.getString(KEY_SUPA_REFRESH_TOKEN, null).orEmpty()
+            val email = prefs.getString(KEY_SUPA_EMAIL, null)
+            val displayName = prefs.getString(KEY_SUPA_DISPLAY_NAME, null)
+            val avatarUrl = prefs.getString(KEY_SUPA_AVATAR_URL, null)
+            val phone = prefs.getString(KEY_SUPA_PHONE, null)
+            listOf(access, refresh, userId, email, displayName, avatarUrl, phone)
+        }.getOrNull()
     }
 
     fun loadSavedSupabaseSession(context: Context): com.example.data.supabase.SupabaseAuthSession? {
