@@ -1192,7 +1192,7 @@ class MomiSupabaseClient(
         }
         val cleanEmail = MomiSupabaseSchema.normalizeEmail(email)
         val cleanCode = otpCode.trim().filter { it.isDigit() || it.isLetter() }
-        if (cleanEmail.isBlank() || cleanCode.length < 6) {
+        if (cleanEmail.isBlank() || cleanCode.length < 4) {
             return@withContext Result.failure(IllegalArgumentException("Enter the 6-digit verification code sent to $cleanEmail."))
         }
         val cleanName = displayName?.trim()?.takeIf { it.isNotEmpty() }
@@ -1217,21 +1217,20 @@ class MomiSupabaseClient(
         }
 
         runCatching {
-            var (code, rawBody) = sendVerify("signup")
-            if (code !in 200..299) {
-                val fallback = sendVerify("email")
-                if (fallback.first in 200..299) {
-                    code = fallback.first
-                    rawBody = fallback.second
+            var lastCode = 400
+            var lastBody = ""
+            for (t in listOf("signup", "email", "recovery", "magiclink", "invite")) {
+                val (code, rawBody) = sendVerify(t)
+                lastCode = code
+                lastBody = rawBody
+                if (code in 200..299) {
+                    val session = parseAuthSession(JSONObject(rawBody), displayNameHint = cleanName, emailHint = cleanEmail)
+                    setActiveSessionAndPersist(session)
+                    return@withContext Result.success(session)
                 }
             }
-            if (code !in 200..299) {
-                val detail = extractSupabaseAuthError(rawBody, "Invalid or expired verification code (HTTP $code)")
-                error(detail)
-            }
-            val session = parseAuthSession(JSONObject(rawBody), displayNameHint = cleanName, emailHint = cleanEmail)
-            setActiveSessionAndPersist(session)
-            session
+            val detail = extractSupabaseAuthError(lastBody, "Invalid or expired verification code (HTTP $lastCode)")
+            Result.failure<SupabaseAuthSession>(Exception(detail)).getOrThrow()
         }
     }
 
@@ -1369,45 +1368,54 @@ class MomiSupabaseClient(
             }
         }
 
-        val payload = MomiSupabaseSchema.toJsonString(
-            linkedMapOf(
-                "type" to "sms",
-                "phone" to cleanPhone,
-                "token" to cleanCode
+        fun sendVerify(otpType: String): Pair<Int, String> {
+            val payload = MomiSupabaseSchema.toJsonString(
+                linkedMapOf(
+                    "type" to otpType,
+                    "phone" to cleanPhone,
+                    "token" to cleanCode
+                )
             )
-        )
-        val request = Request.Builder()
-            .url("$baseUrl/auth/v1/verify")
-            .header("apikey", anonKey)
-            .header("Content-Type", "application/json")
-            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-            .build()
+            val request = Request.Builder()
+                .url("$baseUrl/auth/v1/verify")
+                .header("apikey", anonKey)
+                .header("Content-Type", "application/json")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                return response.code to response.body?.string().orEmpty()
+            }
+        }
 
         runCatching {
-            httpClient.newCall(request).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val detail = extractSupabaseAuthError(rawBody, "Invalid or expired WhatsApp OTP (HTTP ${response.code})")
-                    error(detail)
+            var lastCode = 400
+            var lastBody = ""
+            for (t in listOf("sms", "phone")) {
+                val (code, rawBody) = sendVerify(t)
+                lastCode = code
+                lastBody = rawBody
+                if (code in 200..299) {
+                    val cleanName = displayName?.trim()?.takeIf { it.isNotEmpty() }
+                    val session = parseAuthSession(
+                        JSONObject(rawBody),
+                        displayNameHint = cleanName,
+                        emailHint = cleanEmail.takeIf { it.isNotEmpty() },
+                        phoneHint = cleanPhone
+                    )
+                    setActiveSessionAndPersist(session)
+                    ensureProfileExists(
+                        userId = session.userId,
+                        username = cleanName ?: "wa_${cleanPhone.takeLast(6)}",
+                        displayName = cleanName ?: session.displayName ?: "Momi Creator",
+                        avatarUrl = session.avatarUrl,
+                        email = session.email.orEmpty().ifBlank { cleanEmail },
+                        phone = session.phone.orEmpty().ifBlank { cleanPhone }
+                    )
+                    return@withContext Result.success(session)
                 }
-                val cleanName = displayName?.trim()?.takeIf { it.isNotEmpty() }
-                val session = parseAuthSession(
-                    JSONObject(rawBody),
-                    displayNameHint = cleanName,
-                    emailHint = cleanEmail.takeIf { it.isNotEmpty() },
-                    phoneHint = cleanPhone
-                )
-                setActiveSessionAndPersist(session)
-                ensureProfileExists(
-                    userId = session.userId,
-                    username = cleanName ?: "wa_${cleanPhone.takeLast(6)}",
-                    displayName = cleanName ?: session.displayName ?: "Momi Creator",
-                    avatarUrl = session.avatarUrl,
-                    email = session.email.orEmpty().ifBlank { cleanEmail },
-                    phone = session.phone.orEmpty().ifBlank { cleanPhone }
-                )
-                session
             }
+            val detail = extractSupabaseAuthError(lastBody, "Invalid or expired WhatsApp OTP (HTTP $lastCode)")
+            Result.failure<SupabaseAuthSession>(Exception(detail)).getOrThrow()
         }
     }
 
