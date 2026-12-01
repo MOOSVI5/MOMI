@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -268,7 +269,7 @@ private fun AppNavigation(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { runCatching { CredentialManager.create(context) }.getOrNull() }
 
     LaunchedEffect(context) {
         MomiSupabaseClient.sessionPersister = { updated ->
@@ -287,30 +288,33 @@ private fun AppNavigation(
                 )
             }
         }
-        return@LaunchedEffect
-        if (MomiSupabaseClient.activeSession == null) {
-            val saved = AppearancePrefs.loadSavedSupabaseSession(context)
-            if (saved != null) {
-                withContext(Dispatchers.IO) {
-                    if (com.example.data.supabase.MomiSupabaseSchema.isJwtExpiredOrExpiringSoon(saved.accessToken)) {
-                        if (saved.refreshToken.isNotBlank()) {
-                            val refreshed = MomiSupabaseClient().refreshSession(saved.refreshToken)
-                            if (refreshed.isFailure) {
-                                val msg = refreshed.exceptionOrNull()?.message.orEmpty()
-                                if (msg.startsWith("AUTH_EXPIRED:")) {
-                                    AppearancePrefs.clearSupabaseSession(context)
-                                } else {
-                                    MomiSupabaseClient.activeSession = saved
+        runCatching {
+            if (MomiSupabaseClient.activeSession == null) {
+                val saved = AppearancePrefs.loadSavedSupabaseSession(context)
+                if (saved != null) {
+                    withContext(Dispatchers.IO) {
+                        if (com.example.data.supabase.MomiSupabaseSchema.isJwtExpiredOrExpiringSoon(saved.accessToken)) {
+                            if (saved.refreshToken.isNotBlank()) {
+                                val refreshed = MomiSupabaseClient().refreshSession(saved.refreshToken)
+                                if (refreshed.isFailure) {
+                                    val msg = refreshed.exceptionOrNull()?.message.orEmpty()
+                                    if (msg.startsWith("AUTH_EXPIRED:")) {
+                                        AppearancePrefs.clearSupabaseSession(context)
+                                    } else {
+                                        MomiSupabaseClient.activeSession = saved
+                                    }
                                 }
+                            } else {
+                                AppearancePrefs.clearSupabaseSession(context)
                             }
                         } else {
-                            AppearancePrefs.clearSupabaseSession(context)
+                            MomiSupabaseClient.activeSession = saved
                         }
-                    } else {
-                        MomiSupabaseClient.activeSession = saved
                     }
                 }
             }
+        }.onFailure {
+            Log.e("MomiSession", "Failed to restore session", it)
         }
     }
     val currentSession by MomiSupabaseClient.sessionFlow.collectAsStateWithLifecycle()

@@ -38,7 +38,7 @@ private fun persistSession(context: Context, sess: com.example.data.supabase.Sup
 
 fun attemptAutoSignIn(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
@@ -73,7 +73,7 @@ fun attemptAutoSignIn(
         AppearancePrefs.clearSupabaseSession(context)
     }
 
-    if (!AppearancePrefs.isAutoSignInEnabled(context)) {
+    if (!AppearancePrefs.isAutoSignInEnabled(context) || credentialManager == null) {
         onUnauthenticated()
         return
     }
@@ -138,12 +138,16 @@ fun attemptAutoSignIn(
 
 fun onGoogleSignInClicked(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
+    if (credentialManager == null) {
+        onAuthError("Google Sign-In is unavailable on this device.")
+        return
+    }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
@@ -316,7 +320,7 @@ fun onVerifyWhatsAppOtpClicked(
 
 fun signOut(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
@@ -324,7 +328,7 @@ fun signOut(
     scope.launch {
         withContext(NonCancellable) {
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                credentialManager?.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {
