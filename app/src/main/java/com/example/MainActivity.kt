@@ -287,6 +287,7 @@ private fun AppNavigation(
                 )
             }
         }
+        return@LaunchedEffect
         if (MomiSupabaseClient.activeSession == null) {
             val saved = AppearancePrefs.loadSavedSupabaseSession(context)
             if (saved != null) {
