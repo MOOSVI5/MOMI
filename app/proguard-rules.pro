@@ -25,15 +25,6 @@
 -keep class com.example.data.model.** { *; }
 -keepclassmembers class com.example.data.model.** { *; }
 
-# Start.io SDK Release AAB keep rules
--keep class com.startapp.** { *; }
--dontwarn com.startapp.**
--keepattributes Exceptions,InnerClasses,Signature,Deprecated,SourceFile,LineNumberTable,*Annotation*,EnclosingMethod
--keep class android.webkit.JavascriptInterface { *; }
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
-}
-
 # Google Mobile Ads (AdMob) Release AAB keep rules
 -keep class com.google.android.gms.ads.** { *; }
 -dontwarn com.google.android.gms.ads.**

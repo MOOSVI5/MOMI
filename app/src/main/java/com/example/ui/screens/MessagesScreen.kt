@@ -43,7 +43,6 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Videocam
@@ -82,9 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.model.ArcadeInviteCodec
 import com.example.data.model.ChatMessage
-import com.example.data.model.GameType
 import com.example.data.model.MessageThread
 import com.example.data.model.UserProfile
 import com.example.ui.components.LumaAvatar
@@ -115,7 +112,6 @@ fun MessagesScreen(
     onSendPhoto: (MessageThread, String) -> Unit = { _, _ -> },
     onSendVideo: (MessageThread, String, Long) -> Unit = { _, _, _ -> },
     onSendAudio: (MessageThread, String, Long) -> Unit = { _, _, _ -> },
-    onJoinArcadeInvite: (GameType, String) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -158,7 +154,6 @@ fun MessagesScreen(
             onSendPhoto = { localPath -> onSendPhoto(openThread, localPath) },
             onSendVideo = { localPath, durationMs -> onSendVideo(openThread, localPath, durationMs) },
             onSendAudio = { localPath, durationMs -> onSendAudio(openThread, localPath, durationMs) },
-            onJoinArcadeInvite = onJoinArcadeInvite,
             onBack = {
                 activeThreadId = null
                 fallbackThread = null
@@ -447,7 +442,6 @@ private fun ChatThreadView(
     onSendPhoto: (String) -> Unit,
     onSendVideo: (String, Long) -> Unit,
     onSendAudio: (String, Long) -> Unit,
-    onJoinArcadeInvite: (GameType, String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -852,86 +846,11 @@ private fun ChatThreadView(
                                 }
                             }
                             else -> {
-                                val invite = ArcadeInviteCodec.parseInviteMessage(msg.text)
-                                if (invite != null) {
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = Color(0xFF1A1A2E),
-                                        border = BorderStroke(1.2.dp, Color(0xFFD4AF37)),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.SportsEsports,
-                                                        contentDescription = null,
-                                                        tint = Color(0xFFF5DF92),
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text(
-                                                        text = invite.game.displayName,
-                                                        color = Color(0xFFF8F6EF),
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        fontSize = 14.sp
-                                                    )
-                                                }
-                                                Surface(
-                                                    shape = RoundedCornerShape(50),
-                                                    color = Color(0xFFD4AF37).copy(alpha = 0.2f),
-                                                    border = BorderStroke(1.dp, Color(0xFFD4AF37).copy(alpha = 0.6f))
-                                                ) {
-                                                    Text(
-                                                        text = if (invite.stakeCredits > 0L) "${invite.stakeCredits} cr Stake" else "FREE",
-                                                        color = Color(0xFFF5DF92),
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                    )
-                                                }
-                                            }
-                                            Text(
-                                                text = "Room #${invite.roomCode}",
-                                                color = Color(0xFFD4AF37),
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = 1.5.sp
-                                            )
-                                            Button(
-                                                onClick = { onJoinArcadeInvite(invite.game, invite.roomCode) },
-                                                shape = RoundedCornerShape(12.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = Color(0xFFD4AF37),
-                                                    contentColor = Color(0xFF14110A)
-                                                ),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("join_arcade_invite_${invite.roomCode}")
-                                            ) {
-                                                Text(
-                                                    text = "Join Match",
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 13.5.sp
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Text(
-                                        text = msg.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = bubbleTextColor
-                                    )
-                                }
+                                Text(
+                                    text = msg.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = bubbleTextColor
+                                )
                             }
                         }
                     }

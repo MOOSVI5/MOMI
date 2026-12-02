@@ -75,7 +75,6 @@ class MonetizationAndBoostTest {
 
         val defaultConfig = AdMonetizationConfig()
         assertTrue(defaultConfig.admobEnabled)
-        assertTrue(defaultConfig.startIoEnabled)
         assertEquals("2.3", defaultConfig.latestVersionName)
         assertFalse(defaultConfig.partnerPromoTitle.isBlank())
     }

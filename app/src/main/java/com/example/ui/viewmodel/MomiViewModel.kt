@@ -12,17 +12,12 @@ import com.example.ai.MomiAiAssistantRepository
 import com.example.data.model.AccountPerkItem
 import com.example.data.model.AdminCreditActionMode
 import com.example.data.model.AdMonetizationConfig
-import com.example.data.model.ArcadeEconomy
-import com.example.data.model.ArcadeInviteCodec
-import com.example.data.model.ArcadeLeaderboardEntry
 import com.example.data.model.ChatMessage
 import com.example.data.model.Comment
 import com.example.data.model.ContentReport
 import com.example.data.model.CreditPackageOption
 import com.example.data.model.CreditTransaction
 import com.example.data.model.FollowEdge
-import com.example.data.model.GameRoom
-import com.example.data.model.GameType
 import com.example.data.model.LiveComment
 import com.example.data.model.LiveFrame
 import com.example.data.model.LiveGiftItem
@@ -67,10 +62,12 @@ import com.example.data.model.Timestamp
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -244,26 +241,7 @@ class MomiViewModel(
     @Volatile private var activeLiveRoomId: String? = null
     private var realtimeRefreshJob: Job? = null
     private var realtimeListenersJob: Job? = null
-    private var gameRoomPollJob: Job? = null
     @Volatile private var registeredRealtimeUid: String? = null
-
-    private val _activeGameRoom = MutableStateFlow<GameRoom?>(null)
-    val activeGameRoom: StateFlow<GameRoom?> = _activeGameRoom.asStateFlow()
-
-    private val _gameRoomError = MutableStateFlow<String?>(null)
-    val gameRoomError: StateFlow<String?> = _gameRoomError.asStateFlow()
-
-    private val _isGameRoomBusy = MutableStateFlow(false)
-    val isGameRoomBusy: StateFlow<Boolean> = _isGameRoomBusy.asStateFlow()
-
-    private val _arcadeLeaderboard = MutableStateFlow<List<ArcadeLeaderboardEntry>>(emptyList())
-    val arcadeLeaderboard: StateFlow<List<ArcadeLeaderboardEntry>> = _arcadeLeaderboard.asStateFlow()
-
-    private val _ludoLeaderboard = MutableStateFlow<List<ArcadeLeaderboardEntry>>(emptyList())
-    val ludoLeaderboard: StateFlow<List<ArcadeLeaderboardEntry>> = _ludoLeaderboard.asStateFlow()
-
-    private val _adminArcadeFeeTotal = MutableStateFlow(0L)
-    val adminArcadeFeeTotal: StateFlow<Long> = _adminArcadeFeeTotal.asStateFlow()
 
     private val _adminAllWallets = MutableStateFlow<List<UserWallet>>(emptyList())
     val adminAllWallets: StateFlow<List<UserWallet>> = _adminAllWallets.asStateFlow()
@@ -273,13 +251,6 @@ class MomiViewModel(
 
     private val _pkrPaymentConfig = MutableStateFlow(PkrPaymentConfig())
     val pkrPaymentConfig: StateFlow<PkrPaymentConfig> = _pkrPaymentConfig.asStateFlow()
-
-    private val _pendingRoomCodeToAutoJoin = MutableStateFlow<Pair<GameType, String>?>(null)
-    val pendingRoomCodeToAutoJoin: StateFlow<Pair<GameType, String>?> = _pendingRoomCodeToAutoJoin.asStateFlow()
-
-    private val settledArcadeCodes = mutableSetOf<String>()
-
-    val gameRealtimeStatus: StateFlow<SupabaseRealtimeStatus> = realtimeClient.connectionState
 
     // Optimistic UI overlays + 12s pending mutation protection so background sync NEVER reverts recent edits
     private val optimisticPostLikes = MutableStateFlow<Map<String, Boolean>>(emptyMap())
@@ -302,23 +273,26 @@ class MomiViewModel(
     @Volatile private var lastSavedProfileJson: String? = null
     @Volatile private var lastSavedFeedPostsSig: String? = null
     @Volatile private var hasRestoredLocalCaches: Boolean = false
-    private val recordedPostViewIds = mutableSetOf<String>()
+    private val recordedPostViewIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val vmExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Unhandled ViewModel coroutine failure", throwable)
+    }
 
     init {
         if (applicationContext != null) {
             loadAppearance(applicationContext)
         }
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             if (supabaseClient.isConfigured()) {
                 // Ensure session JWT is fresh before opening Realtime WebSocket on cold start
-                supabaseClient.ensureFreshAccessToken()
+                withContext(Dispatchers.IO) {
+                    supabaseClient.ensureFreshAccessToken()
+                }
                 // Register Realtime DB listeners immediately on login without waiting for HTTP seed/fetch
                 registerDatabaseListenersOnLogin(MomiSupabaseClient.activeSession)
 
-                launch {
+                launch(vmExceptionHandler) {
                     refreshFromSupabase(forceEnsureProfile = true)
-                    refreshArcadeLeaderboard()
-                    refreshLudoLeaderboard()
                     refreshPkrPaymentConfig()
                     if (isOwnerAccount) {
                         supabaseClient.ensureOwnerUnlimitedReserve(currentUserId, 100_000L)?.let { ownerW ->
@@ -431,396 +405,14 @@ class MomiViewModel(
             "live_frames", "live_comments", "live_streams" -> {
                 val streamId = activeLiveRoomId
                 if (!streamId.isNullOrBlank()) {
-                    viewModelScope.launch {
+                    viewModelScope.launch(vmExceptionHandler) {
                         refreshLiveRoomSnapshot(streamId)
                     }
                 }
             }
-            "game_rooms" -> applyRealtimeGameRoomEvent(event)
         }
-        if (table != "live_frames" && table != "game_rooms") {
+        if (table != "live_frames") {
             triggerDebouncedSupabaseRefresh()
-        }
-    }
-
-    private fun applyRealtimeGameRoomEvent(event: SupabaseRealtimeEvent) {
-        val activeCode = _activeGameRoom.value?.code?.takeIf { it.isNotBlank() } ?: return
-        val type = event.eventType.uppercase()
-        if (type == "DELETE") {
-            val deletedCode = event.oldRecordJson?.optString("code")?.takeIf { it.isNotBlank() }
-                ?: event.oldRecordFields["code"]
-            if (deletedCode == activeCode) {
-                _activeGameRoom.value = null
-                _gameRoomError.value = "The online room was closed."
-            }
-            return
-        }
-        val parsed = event.recordJson?.let { supabaseClient.parseGameRoomRecord(it) }
-        if (parsed != null && parsed.code == activeCode) {
-            val prevStatus = _activeGameRoom.value?.status
-            val prevSettled = _activeGameRoom.value?.settled ?: false
-            _activeGameRoom.value = parsed
-            if (parsed.status == "FINISHED" && (prevStatus != "FINISHED" || (!prevSettled && parsed.settled))) {
-                viewModelScope.launch {
-                    supabaseClient.fetchUserWallet(currentUserId)?.let { supaWallet.value = it }
-                    refreshArcadeLeaderboard()
-                    refreshLudoLeaderboard()
-                }
-            }
-        } else {
-            val fallbackCode = event.recordFields["code"]
-            if (fallbackCode == activeCode) {
-                viewModelScope.launch {
-                    supabaseClient.fetchGameRoomByCode(activeCode).onSuccess { room ->
-                        if (room != null && _activeGameRoom.value?.code == activeCode) {
-                            _activeGameRoom.value = room
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private fun resolveGamePlayerLabel(): String {
-        val current = profile.value
-        val display = current?.displayName?.trim().takeUnless { it.isNullOrBlank() }
-            ?: initialDisplayName?.trim().takeUnless { it.isNullOrBlank() }
-            ?: current?.username?.trim().takeUnless { it.isNullOrBlank() }
-            ?: "Player"
-        return display.take(24)
-    }
-
-    private fun ensureGameRealtimeAndPolling(roomCode: String) {
-        if (supabaseClient.isConfigured()) {
-            registerDatabaseListenersOnLogin(MomiSupabaseClient.activeSession)
-        }
-        gameRoomPollJob?.cancel()
-        gameRoomPollJob = viewModelScope.launch {
-            while (true) {
-                val active = _activeGameRoom.value ?: break
-                if (active.code != roomCode) break
-                val intervalMs = if (
-                    realtimeClient.connectionState.value.state == SupabaseRealtimeConnectionState.CONNECTED
-                ) {
-                    6_000L
-                } else {
-                    2_200L
-                }
-                delay(intervalMs)
-                supabaseClient.fetchGameRoomByCode(roomCode).onSuccess { latest ->
-                    if (latest != null && _activeGameRoom.value?.code == roomCode) {
-                        _activeGameRoom.value = latest
-                    }
-                }
-            }
-        }
-    }
-
-    fun clearGameRoomError() {
-        _gameRoomError.value = null
-    }
-
-    fun requestAutoJoinGameRoom(game: GameType, roomCode: String) {
-        _pendingRoomCodeToAutoJoin.value = game to roomCode.trim()
-    }
-
-    fun consumeAutoJoinGameRoom(): Pair<GameType, String>? {
-        val pending = _pendingRoomCodeToAutoJoin.value
-        _pendingRoomCodeToAutoJoin.value = null
-        return pending
-    }
-
-    fun refreshArcadeLeaderboard() {
-        if (!supabaseClient.isConfigured()) return
-        viewModelScope.launch {
-            supabaseClient.fetchArcadeLeaderboard(12).onSuccess { list ->
-                _arcadeLeaderboard.value = list
-            }
-            if (isOwnerAccount) {
-                supabaseClient.fetchAdminArcadeFeesTotal().onSuccess { total ->
-                    _adminArcadeFeeTotal.value = total
-                }
-            }
-        }
-    }
-
-    fun refreshLudoLeaderboard() {
-        if (!supabaseClient.isConfigured()) return
-        viewModelScope.launch {
-            supabaseClient.fetchLudoLeaderboard(25).onSuccess { remoteList ->
-                val merged = com.example.data.model.LudoLeaderboardStore.merge(
-                    local = _ludoLeaderboard.value,
-                    remote = remoteList
-                )
-                _ludoLeaderboard.value = merged
-                cachedAppContext?.let { ctx ->
-                    withContext(Dispatchers.IO) {
-                        AppearancePrefs.saveLudoLeaderboardJson(
-                            ctx,
-                            com.example.data.model.LudoLeaderboardStore.serialize(merged)
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun recordLudoMatchCompleted(
-        mode: com.example.data.model.GamePlayMode,
-        winnerSlot: Int,
-        p1Name: String,
-        p2Name: String,
-        payoutCredits: Long
-    ) {
-        if (winnerSlot !in 1..2) return
-        val room = _activeGameRoom.value
-        val p1Key = when (mode) {
-            com.example.data.model.GamePlayMode.ONLINE ->
-                room?.player1Uid?.takeIf { it.isNotBlank() } ?: p1Name.trim().lowercase()
-            com.example.data.model.GamePlayMode.VS_COMPUTER ->
-                currentUserId.ifBlank { p1Name.trim().lowercase() }
-            com.example.data.model.GamePlayMode.SAME_DEVICE ->
-                currentUserId.ifBlank { p1Name.trim().lowercase() }
-        }
-        val p2Key = when (mode) {
-            com.example.data.model.GamePlayMode.ONLINE ->
-                room?.player2Uid?.takeIf { it.isNotBlank() } ?: p2Name.trim().lowercase()
-            com.example.data.model.GamePlayMode.VS_COMPUTER ->
-                "momi_bot_ai"
-            com.example.data.model.GamePlayMode.SAME_DEVICE ->
-                "local_${p2Name.trim().lowercase().ifBlank { "blue" }}"
-        }
-        val winnerKey = if (winnerSlot == 1) p1Key else p2Key
-        val winnerName = if (winnerSlot == 1) p1Name else p2Name
-        val loserKey = if (winnerSlot == 1) p2Key else p1Key
-        val loserName = if (winnerSlot == 1) p2Name else p1Name
-
-        val updated = com.example.data.model.LudoLeaderboardStore.recordMatch(
-            existing = _ludoLeaderboard.value,
-            winnerKey = winnerKey,
-            winnerName = winnerName,
-            loserKey = loserKey,
-            loserName = loserName,
-            creditsWon = payoutCredits
-        )
-        _ludoLeaderboard.value = updated
-        cachedAppContext?.let { ctx ->
-            val serialized = com.example.data.model.LudoLeaderboardStore.serialize(updated)
-            viewModelScope.launch(Dispatchers.IO) {
-                AppearancePrefs.saveLudoLeaderboardJson(ctx, serialized)
-            }
-        }
-
-        if (supabaseClient.isConfigured()) {
-            viewModelScope.launch {
-                supabaseClient.recordLudoMatchStats(
-                    winnerKey = winnerKey,
-                    winnerName = winnerName,
-                    loserKey = loserKey,
-                    loserName = loserName,
-                    creditsWon = payoutCredits
-                )
-            }
-        }
-    }
-
-    fun sendArcadeInviteToCreator(
-        targetCreator: UserProfile,
-        game: GameType,
-        roomCode: String,
-        stakeCredits: Long
-    ) {
-        val cleanCode = roomCode.trim()
-        if (cleanCode.length != 6) return
-        val inviteText = ArcadeInviteCodec.encodeInviteMessage(game, cleanCode, stakeCredits)
-        startDirectChat(targetCreator) { thread ->
-            sendMessage(thread, inviteText)
-            _statusNotice.value = "Sent ${game.displayName} invite (#$cleanCode) to @${targetCreator.username}!"
-        }
-    }
-
-    fun createOnlineGameRoom(
-        game: GameType,
-        initialState: Map<String, Any?>,
-        stakeCredits: Long = 0L
-    ) {
-        if (!supabaseClient.isConfigured()) {
-            _gameRoomError.value = "Supabase online sync requires SUPABASE_URL & SUPABASE_ANON_KEY. Same Device & vs Computer work offline!"
-            return
-        }
-        val cleanStake = stakeCredits.coerceAtLeast(0L)
-        if (cleanStake > 0L) {
-            val localErr = ArcadeEconomy.validateBoughtCreditsForStake(
-                wallet = supaWallet.value,
-                stakeCredits = cleanStake,
-                isOwnerAccount = isOwnerAccount
-            )
-            if (localErr != null) {
-                _gameRoomError.value = localErr
-                return
-            }
-        }
-        if (_isGameRoomBusy.value) return
-        viewModelScope.launch {
-            _isGameRoomBusy.value = true
-            _gameRoomError.value = null
-            val code = (100_000..999_999).random().toString()
-            val p1Name = resolveGamePlayerLabel()
-            val result = supabaseClient.createGameRoom(
-                game = game,
-                code = code,
-                player1Uid = currentUserId,
-                player1Name = p1Name,
-                stakeCredits = cleanStake,
-                initialState = initialState
-            )
-            result.onSuccess { created ->
-                settledArcadeCodes.remove(created.code)
-                _activeGameRoom.value = created
-                ensureGameRealtimeAndPolling(created.code)
-                if (cleanStake > 0L) {
-                    supabaseClient.fetchUserWallet(currentUserId)?.let { supaWallet.value = it }
-                    refreshFromSupabase(forceEnsureProfile = false)
-                    _statusNotice.value = "Room #${created.code} live ($cleanStake cr stake locked)!"
-                } else {
-                    _statusNotice.value = "Free Room #${created.code} created!"
-                }
-            }.onFailure { err ->
-                _gameRoomError.value = err.localizedMessage
-                    ?: "Could not create room. Run the game_rooms SQL in Supabase."
-            }
-            _isGameRoomBusy.value = false
-        }
-    }
-
-    fun joinOnlineGameRoom(
-        code: String,
-        expectedGame: GameType
-    ) {
-        val cleanCode = code.trim()
-        if (cleanCode.length != 6 || !cleanCode.all { it.isDigit() }) {
-            _gameRoomError.value = "Enter a valid 6-digit room code."
-            return
-        }
-        if (!supabaseClient.isConfigured()) {
-            _gameRoomError.value = "Supabase online sync requires SUPABASE_URL & SUPABASE_ANON_KEY. Same Device & vs Computer work offline!"
-            return
-        }
-        if (_isGameRoomBusy.value) return
-        viewModelScope.launch {
-            _isGameRoomBusy.value = true
-            _gameRoomError.value = null
-            val p2Name = resolveGamePlayerLabel()
-            val result = supabaseClient.joinGameRoomByCode(
-                code = cleanCode,
-                expectedGame = expectedGame,
-                player2Uid = currentUserId,
-                player2Name = p2Name
-            )
-            result.onSuccess { joined ->
-                _activeGameRoom.value = joined
-                ensureGameRealtimeAndPolling(joined.code)
-                if (joined.stakeCredits > 0L) {
-                    supabaseClient.fetchUserWallet(currentUserId)?.let { supaWallet.value = it }
-                    refreshFromSupabase(forceEnsureProfile = false)
-                    _statusNotice.value = "Joined #${joined.code} (${joined.stakeCredits} cr stake locked)!"
-                }
-            }.onFailure { err ->
-                _gameRoomError.value = err.localizedMessage ?: "Failed to join room $cleanCode."
-            }
-            _isGameRoomBusy.value = false
-        }
-    }
-
-    fun pushOnlineGameRoomState(
-        code: String,
-        status: String,
-        stateMap: Map<String, Any?>,
-        turn: Int,
-        winner: String
-    ) {
-        if (!supabaseClient.isConfigured()) return
-        val current = _activeGameRoom.value
-        val rawWinnerSlot = (stateMap["winner"] as? Number)?.toInt()
-            ?: stateMap["winner"]?.toString()?.toIntOrNull()
-            ?: 0
-        val resolvedWinnerUid = when (rawWinnerSlot) {
-            1 -> current?.player1Uid.orEmpty()
-            2 -> current?.player2Uid.orEmpty()
-            else -> ""
-        }
-        if (current != null && current.code == code) {
-            _activeGameRoom.value = current.copy(
-                status = status,
-                stateMap = stateMap,
-                turn = turn.coerceIn(1, 2),
-                winner = winner,
-                winnerUid = resolvedWinnerUid
-            )
-        }
-        viewModelScope.launch {
-            supabaseClient.updateGameRoomState(
-                code = code,
-                status = status,
-                stateMap = stateMap,
-                turn = turn,
-                winner = winner,
-                winnerUid = resolvedWinnerUid
-            ).onFailure { err ->
-                _gameRoomError.value = "Sync warning: ${err.localizedMessage ?: "retrying"}"
-            }
-
-            if (status == "FINISHED" && rawWinnerSlot in 1..2 && settledArcadeCodes.add(code)) {
-                supabaseClient.settleArcadeMatch(code, rawWinnerSlot).onSuccess { breakdown ->
-                    val latest = _activeGameRoom.value
-                    if (latest != null && latest.code == code) {
-                        _activeGameRoom.value = latest.copy(
-                            status = "FINISHED",
-                            winner = winner,
-                            winnerUid = resolvedWinnerUid,
-                            adminFeeCredits = breakdown.adminFee,
-                            winnerPayoutCredits = breakdown.winnerPayout,
-                            settled = true
-                        )
-                    }
-                    if (breakdown.winnerPayout > 0L) {
-                        _statusNotice.value =
-                            "$winner won +${breakdown.winnerPayout} cr (${breakdown.adminFee} cr Admin fee transferred)!"
-                    }
-                    supabaseClient.fetchUserWallet(currentUserId)?.let { supaWallet.value = it }
-                    refreshArcadeLeaderboard()
-                    refreshFromSupabase(forceEnsureProfile = false)
-                }.onFailure {
-                    settledArcadeCodes.remove(code)
-                }
-            }
-        }
-    }
-
-    fun leaveOnlineGameRoom() {
-        val room = _activeGameRoom.value
-        gameRoomPollJob?.cancel()
-        gameRoomPollJob = null
-        _activeGameRoom.value = null
-        _gameRoomError.value = null
-        _isGameRoomBusy.value = false
-
-        if (room != null &&
-            room.isStaked &&
-            room.status == "WAITING" &&
-            room.player2Name.isBlank() &&
-            room.player1Uid == currentUserId &&
-            supabaseClient.isConfigured()
-        ) {
-            viewModelScope.launch {
-                supabaseClient.refundWaitingGameRoom(room.code, currentUserId).onSuccess { refunded ->
-                    if (refunded > 0L) {
-                        supabaseClient.fetchUserWallet(currentUserId)?.let { supaWallet.value = it }
-                        refreshFromSupabase(forceEnsureProfile = false)
-                        _statusNotice.value = "Refunded +$refunded cr from closed Room #${room.code}."
-                    }
-                }
-            }
         }
     }
 
@@ -879,8 +471,10 @@ class MomiViewModel(
             cachedAppContext?.let { ctx ->
                 val profJson = serializeProfileToJson(safeParsed)
                 if (profJson != lastSavedProfileJson) {
-                    AppearancePrefs.saveCachedProfileJson(ctx, currentUserId, profJson)
                     lastSavedProfileJson = profJson
+                    viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+                        AppearancePrefs.saveCachedProfileJson(ctx, currentUserId, profJson)
+                    }
                 }
             }
         }
@@ -1132,7 +726,6 @@ class MomiViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        gameRoomPollJob?.cancel()
         realtimeRefreshJob?.cancel()
         realtimeListenersJob?.cancel()
         realtimeClient.disconnect()
@@ -1968,9 +1561,12 @@ class MomiViewModel(
 
     fun saveUserGeminiApiKey(context: Context, apiKey: String) {
         val clean = apiKey.trim()
+        val appCtx = context.applicationContext
         _userGeminiApiKey.value = clean
-        AppearancePrefs.saveUserGeminiApiKey(context, clean)
         _aiStatus.value = aiAssistantRepository.currentConfigStatus(clean)
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            AppearancePrefs.saveUserGeminiApiKey(appCtx, clean)
+        }
         checkGoogleAiStatus(force = true)
     }
 
@@ -2062,43 +1658,53 @@ class MomiViewModel(
     fun loadAppearance(context: android.content.Context) {
         val appCtx = context.applicationContext
         cachedAppContext = appCtx
-        _themePreference.value = AppearancePrefs.loadThemePreference(appCtx)
-        _colorScheme.value = AppearancePrefs.loadColorScheme(appCtx)
-        val savedGeminiKey = AppearancePrefs.loadUserGeminiApiKey(appCtx)
-        _userGeminiApiKey.value = savedGeminiKey
-        _aiStatus.value = aiAssistantRepository.currentConfigStatus(savedGeminiKey)
-        if (isOwnerAccount) {
-            _adminViewEnabled.value = AppearancePrefs.loadAdminViewMode(appCtx)
-        }
-        avatarExplicitlyRemoved = AppearancePrefs.isAvatarExplicitlyRemoved(appCtx, currentUserId)
-        if (!hasRestoredLocalCaches) {
-            hasRestoredLocalCaches = true
-            viewModelScope.launch(Dispatchers.IO) {
+        val shouldRestoreCaches = !hasRestoredLocalCaches
+        hasRestoredLocalCaches = true
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            _themePreference.value = AppearancePrefs.loadThemePreference(appCtx)
+            _colorScheme.value = AppearancePrefs.loadColorScheme(appCtx)
+            val savedGeminiKey = AppearancePrefs.loadUserGeminiApiKey(appCtx)
+            _userGeminiApiKey.value = savedGeminiKey
+            _aiStatus.value = aiAssistantRepository.currentConfigStatus(savedGeminiKey)
+            if (isOwnerAccount) {
+                _adminViewEnabled.value = AppearancePrefs.loadAdminViewMode(appCtx)
+            }
+            avatarExplicitlyRemoved = AppearancePrefs.isAvatarExplicitlyRemoved(appCtx, currentUserId)
+            if (shouldRestoreCaches) {
                 restoreLocalCaches(appCtx)
             }
         }
     }
 
     fun syncFeedNow() {
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             refreshFromSupabase(forceEnsureProfile = true)
         }
     }
 
     fun setThemePreference(context: android.content.Context, preference: ThemePreference) {
+        val appCtx = context.applicationContext
         _themePreference.value = preference
-        AppearancePrefs.saveThemePreference(context, preference)
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            AppearancePrefs.saveThemePreference(appCtx, preference)
+        }
     }
 
     fun setColorScheme(context: android.content.Context, scheme: AppColorScheme) {
+        val appCtx = context.applicationContext
         _colorScheme.value = scheme
-        AppearancePrefs.saveColorScheme(context, scheme)
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            AppearancePrefs.saveColorScheme(appCtx, scheme)
+        }
     }
 
     fun setAdminViewEnabled(context: Context, enabled: Boolean) {
         if (!isOwnerAccount) return
+        val appCtx = context.applicationContext
         _adminViewEnabled.value = enabled
-        AppearancePrefs.saveAdminViewMode(context, enabled)
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            AppearancePrefs.saveAdminViewMode(appCtx, enabled)
+        }
         _statusNotice.value = if (enabled) {
             "Switched to Admin View"
         } else {
@@ -2730,7 +2336,11 @@ class MomiViewModel(
         if (snapshot.userId == currentUserId) {
             cachedProfile.value = snapshot
             cachedAppContext?.let { ctx ->
-                AppearancePrefs.saveCachedProfileJson(ctx, snapshot.userId, serializeProfileToJson(snapshot))
+                val serialized = serializeProfileToJson(snapshot)
+                lastSavedProfileJson = serialized
+                viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+                    AppearancePrefs.saveCachedProfileJson(ctx, snapshot.userId, serialized)
+                }
             }
         }
     }
@@ -2795,7 +2405,9 @@ class MomiViewModel(
 
             avatarExplicitlyRemoved = removeAvatar
             cachedAppContext?.let { ctx ->
-                AppearancePrefs.setAvatarExplicitlyRemoved(ctx, currentUserId, removeAvatar)
+                withContext(Dispatchers.IO) {
+                    AppearancePrefs.setAvatarExplicitlyRemoved(ctx, currentUserId, removeAvatar)
+                }
             }
 
             val finalProfile = optimistic.copy(
@@ -2847,8 +2459,14 @@ class MomiViewModel(
                 }
                 .onFailure {
                     pendingProfileOverride = null
-                    avatarExplicitlyRemoved = previousProfile.avatarUrl.isNullOrBlank() && previousProfile.avatarData.isNullOrBlank() &&
-                        (cachedAppContext?.let { ctx -> AppearancePrefs.isAvatarExplicitlyRemoved(ctx, currentUserId) } ?: false)
+                    val persistedRemoved = cachedAppContext?.let { ctx ->
+                        withContext(Dispatchers.IO) {
+                            AppearancePrefs.isAvatarExplicitlyRemoved(ctx, currentUserId)
+                        }
+                    } ?: false
+                    avatarExplicitlyRemoved = previousProfile.avatarUrl.isNullOrBlank() &&
+                        previousProfile.avatarData.isNullOrBlank() &&
+                        persistedRemoved
                     applyLocalProfileSnapshot(previousProfile)
                     _errorMessage.value = unwrapErrorMessage(it, "Could not update profile")
                 }
@@ -3464,9 +3082,7 @@ class MomiViewModel(
     fun recordPostView(postId: String) {
         if (postId.isBlank()) return
         val post = allPosts.value.firstOrNull { it.id == postId }
-        val shouldRecord = synchronized(recordedPostViewIds) {
-            recordedPostViewIds.add(postId)
-        }
+        val shouldRecord = recordedPostViewIds.add(postId)
         if (!shouldRecord) return
         val nextViews = (post?.viewsCount ?: 0L) + 1L
         pendingMinViews[postId] = nextViews to (System.currentTimeMillis() + MUTATION_PROTECTION_MS)
@@ -3846,7 +3462,7 @@ class MomiViewModel(
                 .onSuccess {
                     supaMonetizationConfig.value = finalCfg
                     cachedMonetizationConfig.value = finalCfg
-                    _statusNotice.value = "Updated AdMob & Start.io config for Android & Web!"
+                    _statusNotice.value = "Updated AdMob config for Android & Web!"
                     onComplete(true)
                 }
                 .onFailure { err ->
@@ -3986,11 +3602,13 @@ class MomiViewModel(
 
     fun refreshPkrPaymentConfig() {
         if (!supabaseClient.isConfigured()) return
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             supabaseClient.fetchPkrPaymentConfig()?.let { remoteCfg ->
                 _pkrPaymentConfig.value = remoteCfg
                 cachedAppContext?.let { ctx ->
-                    AppearancePrefs.savePkrPaymentConfig(ctx, remoteCfg)
+                    withContext(Dispatchers.IO) {
+                        AppearancePrefs.savePkrPaymentConfig(ctx, remoteCfg)
+                    }
                 }
             }
         }
@@ -3998,17 +3616,12 @@ class MomiViewModel(
 
     fun refreshAdminCreditControlData() {
         if (!isOwnerAccount || !supabaseClient.isConfigured()) return
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             supabaseClient.fetchAllWalletsForAdmin(250).onSuccess { list ->
                 _adminAllWallets.value = list
             }
             supabaseClient.fetchAllCreditTransactionsForAdmin(150).onSuccess { txs ->
                 _adminAllCreditTransactions.value = txs
-                val adminFeeSum = txs.filter { it.type == CreditTransaction.TYPE_ARCADE_FEE }
-                    .sumOf { it.creditsAmount.coerceAtLeast(0L) }
-                if (adminFeeSum > _adminArcadeFeeTotal.value) {
-                    _adminArcadeFeeTotal.value = adminFeeSum
-                }
             }
         }
     }
@@ -4093,9 +3706,11 @@ class MomiViewModel(
             )
             _pkrPaymentConfig.value = cleanCfg
             cachedAppContext?.let { ctx ->
-                AppearancePrefs.savePkrPaymentConfig(ctx, cleanCfg)
+                withContext(Dispatchers.IO) {
+                    AppearancePrefs.savePkrPaymentConfig(ctx, cleanCfg)
+                }
             }
-            val adminEmail = initialEmail ?: ArcadeEconomy.ADMIN_EMAIL
+            val adminEmail = initialEmail ?: MomiRoles.OWNER_ADMIN_EMAIL
             supabaseClient.savePkrPaymentConfig(cleanCfg, adminEmail)
                 .onSuccess {
                     _statusNotice.value = "Saved PKR payment details (${cleanCfg.methodLabel})!"
@@ -5203,19 +4818,26 @@ class MomiViewModel(
         }
         isSupabaseSyncInFlight = true
         try {
-            if (forceEnsureProfile) {
-                val base = fallbackProfileBase()
-                supabaseClient.ensureProfileExists(
-                    userId = base.userId,
-                    username = base.username,
-                    displayName = base.displayName,
-                    avatarKey = base.avatarKey,
-                    avatarUrl = base.avatarUrl,
-                    email = base.email,
-                    phone = base.phone
-                )
-            }
-            supabaseClient.fetchFeedBundle(currentUserId).onSuccess { bundle ->
+            var attempts = 0
+            var shouldEnsure = forceEnsureProfile
+            do {
+                kotlin.coroutines.coroutineContext.ensureActive()
+                pendingResyncRequested = false
+                attempts++
+                if (shouldEnsure) {
+                    val base = fallbackProfileBase()
+                    supabaseClient.ensureProfileExists(
+                        userId = base.userId,
+                        username = base.username,
+                        displayName = base.displayName,
+                        avatarKey = base.avatarKey,
+                        avatarUrl = base.avatarUrl,
+                        email = base.email,
+                        phone = base.phone
+                    )
+                    shouldEnsure = false
+                }
+                supabaseClient.fetchFeedBundle(currentUserId).onSuccess { bundle ->
                 val failed = bundle.failedTables
                 val nowMs = System.currentTimeMillis()
                 pendingLikes.entries.removeIf { it.value.second <= nowMs }
@@ -5507,14 +5129,12 @@ class MomiViewModel(
                         }
                     }
                 }
-                supaHasLoadedFeed.value = true
-            }
+                    supaHasLoadedFeed.value = true
+                }
+            } while (pendingResyncRequested && attempts < 2)
         } finally {
+            pendingResyncRequested = false
             isSupabaseSyncInFlight = false
-            if (pendingResyncRequested) {
-                pendingResyncRequested = false
-                refreshFromSupabase(forceEnsureProfile = false)
-            }
         }
     }
 
@@ -5603,17 +5223,6 @@ class MomiViewModel(
                 cachedRawPosts.value = restoredPosts
                 supaPosts.update { current ->
                     if (current.isEmpty()) restoredPosts else current
-                }
-            }
-        }
-        AppearancePrefs.loadLudoLeaderboardJson(context)?.let { jsonStr ->
-            val restoredLudo = com.example.data.model.LudoLeaderboardStore.parse(jsonStr)
-            if (restoredLudo.isNotEmpty()) {
-                _ludoLeaderboard.update { current ->
-                    com.example.data.model.LudoLeaderboardStore.merge(
-                        local = current,
-                        remote = restoredLudo
-                    )
                 }
             }
         }

@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SmartDisplay
-import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.AddBox
@@ -45,10 +45,10 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartDisplay
-import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -76,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -92,28 +93,26 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.auth.AuthUiState
+import com.example.auth.MomiAuthStateManager
 import com.example.auth.signOut
 import com.example.billing.PlayBillingManager
 import com.example.billing.PlayPurchaseEvent
 import com.example.data.model.CreditTransaction
-import com.example.data.model.GameType
 import com.example.data.model.Post
 import com.example.data.supabase.MomiSupabaseClient
 import com.example.ui.components.CommentsBottomSheet
 import com.example.ui.components.FloatingMomiAssistantButton
 import com.example.ui.components.LocalRemoteVideoResolver
 import com.example.ui.components.LumaAvatar
+import com.example.ui.components.MomiAdSession
 import com.example.ui.components.MomiAiAssistantBottomSheet
 import com.example.ui.components.MomiInterstitialController
-import com.example.ui.components.MomiStartIoSession
 import com.example.ui.components.PostBoostBottomSheet
 import com.example.ui.components.PostEngagersBottomSheet
 import com.example.ui.screens.CommunitiesScreen
 import com.example.ui.screens.CreatePostScreen
 import com.example.ui.screens.ExploreScreen
-import com.example.ui.screens.Games.GamesHomeScreen
-import com.example.ui.screens.Games.LudoGameScreen
-import com.example.ui.screens.Games.PoolGameScreen
 import com.example.ui.screens.GoLiveScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveViewerScreen
@@ -139,7 +138,6 @@ import com.example.util.MomiAlertNotifier
 import com.example.util.MomiDeepLink
 import com.example.util.MomiLinks
 import com.google.android.gms.ads.MobileAds
-import com.startapp.sdk.adsbase.StartAppSDK
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -149,9 +147,6 @@ private object LumaRoutes {
     const val EXPLORE = "explore"
     const val CREATE = "create?story={story}&pageId={pageId}&groupId={groupId}&communityName={communityName}"
     const val CLIPS = "clips"
-    const val GAMES = "games"
-    const val LUDO_GAME = "games/ludo"
-    const val POOL_GAME = "games/pool"
     const val PROFILE = "profile"
     const val WALLET = "wallet"
     const val MARKETPLACE = "marketplace"
@@ -196,7 +191,6 @@ private val PrimaryTabs = listOf(
     BottomNavTab(LumaRoutes.EXPLORE, "Search", Icons.Filled.Search, Icons.Outlined.Search, "tab_explore"),
     BottomNavTab("create?story=false", "Create", Icons.Filled.AddBox, Icons.Outlined.AddBox, "tab_create"),
     BottomNavTab(LumaRoutes.CLIPS, "Clips", Icons.Filled.SmartDisplay, Icons.Outlined.SmartDisplay, "tab_clips"),
-    BottomNavTab(LumaRoutes.GAMES, "Games", Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports, "tab_games"),
     BottomNavTab(LumaRoutes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person, "tab_profile")
 )
 
@@ -210,8 +204,17 @@ class MainActivity : ComponentActivity() {
         latestIncomingIntent.value = intent
 
         setContent {
-            var themePreference by remember { mutableStateOf(AppearancePrefs.loadThemePreference(this)) }
-            var appColorScheme by remember { mutableStateOf(AppearancePrefs.loadColorScheme(this)) }
+            val appCtx = applicationContext
+            var themePreference by remember { mutableStateOf(ThemePreference.SYSTEM) }
+            var appColorScheme by remember { mutableStateOf(AppColorScheme.EMERALD_MAROON) }
+
+            LaunchedEffect(appCtx) {
+                val (loadedTheme, loadedScheme) = withContext(Dispatchers.IO) {
+                    AppearancePrefs.loadThemePreference(appCtx) to AppearancePrefs.loadColorScheme(appCtx)
+                }
+                themePreference = loadedTheme
+                appColorScheme = loadedScheme
+            }
 
             LumaTheme(
                 themePreference = themePreference,
@@ -226,30 +229,19 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Defer Ad SDK initialization until after the first frame is posted on the main thread
-        // using applicationContext (never Activity on Dispatchers.IO) so cold start cannot crash or stall.
+        // Defer AdMob SDK initialization onto Dispatchers.IO after the first frame is posted
+        // so cold start never blocks or crashes on the UI thread.
         window.decorView.post {
             val appCtx = applicationContext
-            runCatching {
-                MobileAds.initialize(appCtx) {
-                    MomiStartIoSession.updateAdMob("SDK initialized")
-                }
-            }.onFailure { err ->
-                MomiStartIoSession.updateAdMob("Init skipped: ${err.message ?: "error"}")
-            }
-
-            runCatching {
-                StartAppSDK.setUserConsent(appCtx, "pas", System.currentTimeMillis(), true)
-                StartAppSDK.setTestAdsEnabled(BuildConfig.DEBUG)
-                StartAppSDK.initParams(appCtx, BuildConfig.STARTIO_APP_ID)
-                    .setReturnAdsEnabled(false)
-                    .setCallback {
-                        MomiStartIoSession.markInitialized("SDK initialized")
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching {
+                    MobileAds.initialize(appCtx) {
+                        MomiAdSession.markInitialized("SDK initialized")
+                        MomiAdSession.updateAdMob("SDK initialized")
                     }
-                    .init()
-                MomiStartIoSession.scheduleFallbackReady()
-            }.onFailure {
-                MomiStartIoSession.markInitialized("SDK skipped")
+                }.onFailure { err ->
+                    MomiAdSession.markInitialized("Init skipped: ${err.message ?: "error"}")
+                }
             }
         }
     }
@@ -279,114 +271,105 @@ private fun AppNavigation(
     }
 
     LaunchedEffect(context) {
-        MomiSupabaseClient.sessionPersister = { updated ->
-            if (updated == null) {
-                AppearancePrefs.clearSupabaseSession(context)
-            } else {
-                AppearancePrefs.saveSupabaseSession(
-                    context = context,
-                    accessToken = updated.accessToken,
-                    refreshToken = updated.refreshToken,
-                    userId = updated.userId,
-                    email = updated.email,
-                    displayName = updated.displayName,
-                    avatarUrl = updated.avatarUrl,
-                    phone = updated.phone
-                )
-            }
-        }
         runCatching {
-            if (MomiSupabaseClient.activeSession == null) {
-                val saved = AppearancePrefs.loadSavedSupabaseSession(context)
-                if (saved != null) {
-                    withContext(Dispatchers.IO) {
-                        if (com.example.data.supabase.MomiSupabaseSchema.isJwtExpiredOrExpiringSoon(saved.accessToken)) {
-                            if (saved.refreshToken.isNotBlank()) {
-                                val refreshed = MomiSupabaseClient().refreshSession(saved.refreshToken)
-                                if (refreshed.isFailure) {
-                                    val msg = refreshed.exceptionOrNull()?.message.orEmpty()
-                                    if (msg.startsWith("AUTH_EXPIRED:")) {
-                                        AppearancePrefs.clearSupabaseSession(context)
-                                    } else {
-                                        MomiSupabaseClient.activeSession = saved
-                                    }
-                                }
-                            } else {
-                                AppearancePrefs.clearSupabaseSession(context)
-                            }
-                        } else {
-                            MomiSupabaseClient.activeSession = saved
-                        }
-                    }
-                }
-            }
+            MomiAuthStateManager.initialize(context.applicationContext)
         }.onFailure {
-            Log.e("MomiSession", "Failed to restore session", it)
+            Log.e("MomiSession", "Failed to initialize auth state", it)
+            MomiAuthStateManager.markUnauthenticated(context.applicationContext)
         }
     }
-    val currentSession by MomiSupabaseClient.sessionFlow.collectAsStateWithLifecycle()
 
-    val session = currentSession
-    if (session == null) {
-        SignInScreen(
-            onAuthSuccess = {
-                // MomiSupabaseClient.sessionFlow updates reactively and switches to LumaApp.
-            }
-        )
-    } else {
-        val uid = session.userId
-        key(uid) {
-            val viewModel: MomiViewModel = viewModel(
-                key = uid,
-                factory = viewModelFactory {
-                    initializer {
-                        MomiViewModel(
-                            currentUserId = uid,
-                            initialDisplayName = session.displayName,
-                            initialEmail = session.email,
-                            initialPhone = session.phone,
-                            initialAvatarUrl = session.avatarUrl,
-                            applicationContext = context.applicationContext
-                        )
-                    }
-                }
-            )
-            val sdkReady by MomiStartIoSession.isInitialized.collectAsStateWithLifecycle()
-            LaunchedEffect(viewModel) {
-                viewModel.loadAppearance(context)
-                viewModel.checkForUpdates(
-                    context = context,
-                    manual = false,
-                    isPlayStoreInstall = AppUpdateChecker.isInstalledFromGooglePlay(context)
-                )
-            }
-            val monetizationConfig by viewModel.monetizationConfig.collectAsStateWithLifecycle()
-            LaunchedEffect(viewModel, sdkReady, monetizationConfig) {
-                if (sdkReady || monetizationConfig.admobEnabled) {
-                    MomiInterstitialController.preload(context, monetizationConfig)
-                }
-            }
-            val vmThemePreference by viewModel.themePreference.collectAsStateWithLifecycle()
-            val vmColorScheme by viewModel.colorScheme.collectAsStateWithLifecycle()
-            LaunchedEffect(vmThemePreference) {
-                onThemePreferenceChange(vmThemePreference)
-            }
-            LaunchedEffect(vmColorScheme) {
-                onColorSchemeChange(vmColorScheme)
-            }
+    val authState by MomiAuthStateManager.authState.collectAsStateWithLifecycle()
 
-            LumaApp(
-                viewModel = viewModel,
-                incomingIntent = incomingIntent,
-                onConsumeIncomingIntent = onConsumeIncomingIntent,
-                onSignOut = {
-                    signOut(
-                        context = context,
-                        credentialManager = credentialManager,
-                        scope = coroutineScope
+    when (val state = authState) {
+        AuthUiState.Initializing -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .testTag("auth_initializing_loader"),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = stringResource(R.string.auth_restoring_session),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        }
+
+        AuthUiState.Unauthenticated -> {
+            SignInScreen(
+                onAuthSuccess = {
+                    // MomiAuthStateManager transitions reactively to Authenticated.
+                }
             )
+        }
+
+        is AuthUiState.Authenticated -> {
+            val session = state.session
+            val uid = session.userId
+            key(uid) {
+                val viewModel: MomiViewModel = viewModel(
+                    key = uid,
+                    factory = viewModelFactory {
+                        initializer {
+                            MomiViewModel(
+                                currentUserId = uid,
+                                initialDisplayName = session.displayName,
+                                initialEmail = session.email,
+                                initialPhone = session.phone,
+                                initialAvatarUrl = session.avatarUrl,
+                                applicationContext = context.applicationContext
+                            )
+                        }
+                    }
+                )
+                val sdkReady by MomiAdSession.isInitialized.collectAsStateWithLifecycle()
+                LaunchedEffect(viewModel) {
+                    val isPlayStoreInstall = withContext(Dispatchers.IO) {
+                        AppUpdateChecker.isInstalledFromGooglePlay(context.applicationContext)
+                    }
+                    viewModel.checkForUpdates(
+                        context = context.applicationContext,
+                        manual = false,
+                        isPlayStoreInstall = isPlayStoreInstall
+                    )
+                }
+                val monetizationConfig by viewModel.monetizationConfig.collectAsStateWithLifecycle()
+                LaunchedEffect(viewModel, sdkReady, monetizationConfig) {
+                    if (sdkReady && monetizationConfig.admobEnabled) {
+                        MomiInterstitialController.preload(context, monetizationConfig)
+                    }
+                }
+                val vmThemePreference by viewModel.themePreference.collectAsStateWithLifecycle()
+                val vmColorScheme by viewModel.colorScheme.collectAsStateWithLifecycle()
+                LaunchedEffect(vmThemePreference) {
+                    onThemePreferenceChange(vmThemePreference)
+                }
+                LaunchedEffect(vmColorScheme) {
+                    onColorSchemeChange(vmColorScheme)
+                }
+
+                LumaApp(
+                    viewModel = viewModel,
+                    incomingIntent = incomingIntent,
+                    onConsumeIncomingIntent = onConsumeIncomingIntent,
+                    onSignOut = {
+                        signOut(
+                            context = context,
+                            credentialManager = credentialManager,
+                            scope = coroutineScope
+                        )
+                    }
+                )
+            }
         }
     }
 }
@@ -448,10 +431,6 @@ private fun LumaApp(
     val pkrPaymentConfig by viewModel.pkrPaymentConfig.collectAsStateWithLifecycle()
     val monetizationConfig by viewModel.monetizationConfig.collectAsStateWithLifecycle()
     val isProcessingWalletAction by viewModel.isProcessingWalletAction.collectAsStateWithLifecycle()
-    val arcadeLeaderboard by viewModel.arcadeLeaderboard.collectAsStateWithLifecycle()
-    val ludoLeaderboard by viewModel.ludoLeaderboard.collectAsStateWithLifecycle()
-    val adminArcadeFeeTotal by viewModel.adminArcadeFeeTotal.collectAsStateWithLifecycle()
-    val pendingAutoJoin by viewModel.pendingRoomCodeToAutoJoin.collectAsStateWithLifecycle()
     val pages by viewModel.pages.collectAsStateWithLifecycle()
     val groups by viewModel.groups.collectAsStateWithLifecycle()
     val showcaseAccounts by viewModel.showcaseAccounts.collectAsStateWithLifecycle()
@@ -464,9 +443,7 @@ private fun LumaApp(
     var pendingReportTarget by remember { mutableStateOf<ReportDraftTarget?>(null) }
     var pendingBoostPost by remember { mutableStateOf<Post?>(null) }
     var engagersSheetState by remember { mutableStateOf<Pair<Post, Int>?>(null) }
-    var notificationSoundsEnabled by remember(context) {
-        mutableStateOf(AppearancePrefs.isNotificationSoundsEnabled(context))
-    }
+    var notificationSoundsEnabled by remember(context) { mutableStateOf(true) }
     var canPostSystemNotifications by remember(context) {
         mutableStateOf(MomiAlertNotifier.canPostNotifications(context))
     }
@@ -478,12 +455,20 @@ private fun LumaApp(
     }
 
     LaunchedEffect(context) {
-        MomiAlertNotifier.ensureChannel(context)
+        val appCtx = context.applicationContext
+        val (soundPref, alreadyPrompted) = withContext(Dispatchers.IO) {
+            MomiAlertNotifier.ensureChannel(appCtx)
+            AppearancePrefs.isNotificationSoundsEnabled(appCtx) to
+                AppearancePrefs.hasPromptedNotificationPermission(appCtx)
+        }
+        notificationSoundsEnabled = soundPref
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !MomiAlertNotifier.canPostNotifications(context) &&
-            !AppearancePrefs.hasPromptedNotificationPermission(context)
+            !MomiAlertNotifier.canPostNotifications(appCtx) &&
+            !alreadyPrompted
         ) {
-            AppearancePrefs.markNotificationPermissionPrompted(context)
+            withContext(Dispatchers.IO) {
+                AppearancePrefs.markNotificationPermissionPrompted(appCtx)
+            }
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -660,7 +645,6 @@ private fun LumaApp(
         LumaRoutes.HOME,
         LumaRoutes.EXPLORE,
         LumaRoutes.CLIPS,
-        LumaRoutes.GAMES,
         LumaRoutes.PROFILE
     )
 
@@ -1173,7 +1157,10 @@ private fun LumaApp(
                                 canPostSystemNotifications = canPostSystemNotifications,
                                 onToggleNotificationSounds = { enabled ->
                                     notificationSoundsEnabled = enabled
-                                    AppearancePrefs.setNotificationSoundsEnabled(context, enabled)
+                                    val appCtx = context.applicationContext
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        AppearancePrefs.setNotificationSoundsEnabled(appCtx, enabled)
+                                    }
                                     if (enabled) {
                                         MomiAlertNotifier.playAlertSound(context)
                                     }
@@ -1196,11 +1183,16 @@ private fun LumaApp(
                                     }
                                 },
                                 onCheckForUpdates = {
-                                    viewModel.checkForUpdates(
-                                        context = context,
-                                        manual = true,
-                                        isPlayStoreInstall = AppUpdateChecker.isInstalledFromGooglePlay(context)
-                                    )
+                                    coroutineScope.launch {
+                                        val isPlayStore = withContext(Dispatchers.IO) {
+                                            AppUpdateChecker.isInstalledFromGooglePlay(context.applicationContext)
+                                        }
+                                        viewModel.checkForUpdates(
+                                            context = context.applicationContext,
+                                            manual = true,
+                                            isPlayStoreInstall = isPlayStore
+                                        )
+                                    }
                                 },
                                 showcasePostsCount = showcasePostsCount,
                                 showcaseStoriesCount = showcaseStoriesCount,
@@ -1584,12 +1576,6 @@ private fun LumaApp(
                                 onSendPhoto = { thread, path -> viewModel.sendPhotoMessage(thread, path) },
                                 onSendVideo = { thread, path, dur -> viewModel.sendVideoMessage(context, thread, path, dur) },
                                 onSendAudio = { thread, path, dur -> viewModel.sendVoiceMessage(context, thread, path, dur) },
-                                onJoinArcadeInvite = { game, code ->
-                                    viewModel.requestAutoJoinGameRoom(game, code)
-                                    navController.navigate(
-                                        if (game == GameType.LUDO) LumaRoutes.LUDO_GAME else LumaRoutes.POOL_GAME
-                                    )
-                                },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -1762,108 +1748,6 @@ private fun LumaApp(
                                     openUserProfile(uid, username, false)
                                 },
                                 onClose = { navController.popBackStack() }
-                            )
-                        }
-
-                        composable(LumaRoutes.GAMES) {
-                            LaunchedEffect(Unit) {
-                                viewModel.refreshArcadeLeaderboard()
-                            }
-                            GamesHomeScreen(
-                                playerName = profile?.displayName?.ifBlank { profile?.username } ?: "Challenger",
-                                isSupabaseConfigured = viewModel.isSupabaseConfigured,
-                                onPlayLudo = { navController.navigate(LumaRoutes.LUDO_GAME) },
-                                onPlayPool = { navController.navigate(LumaRoutes.POOL_GAME) },
-                                wallet = wallet,
-                                leaderboard = arcadeLeaderboard,
-                                isAdminAccount = viewModel.isOwnerAccount,
-                                adminArcadeFeeTotal = adminArcadeFeeTotal,
-                                onOpenWallet = { navController.navigate(LumaRoutes.WALLET) }
-                            )
-                        }
-
-                        composable(LumaRoutes.LUDO_GAME) {
-                            LaunchedEffect(Unit) {
-                                viewModel.refreshLudoLeaderboard()
-                            }
-                            val activeRoom by viewModel.activeGameRoom.collectAsStateWithLifecycle()
-                            val realtimeStatus by viewModel.gameRealtimeStatus.collectAsStateWithLifecycle()
-                            val isRoomBusy by viewModel.isGameRoomBusy.collectAsStateWithLifecycle()
-                            val roomError by viewModel.gameRoomError.collectAsStateWithLifecycle()
-                            val inviteCreators = remember(allCreators, viewModel.currentUserId) {
-                                allCreators.filter { it.userId != viewModel.currentUserId }
-                            }
-
-                            LudoGameScreen(
-                                playerName = profile?.displayName?.ifBlank { profile?.username } ?: "Player 1",
-                                activeRoom = activeRoom,
-                                realtimeStatus = realtimeStatus,
-                                isRoomBusy = isRoomBusy,
-                                roomError = roomError,
-                                onCreateOnlineRoom = { initialState, stakeCredits ->
-                                    viewModel.createOnlineGameRoom(GameType.LUDO, initialState, stakeCredits)
-                                },
-                                onJoinOnlineRoom = { code ->
-                                    viewModel.joinOnlineGameRoom(code, GameType.LUDO)
-                                },
-                                onPushOnlineState = { code, status, stateMap, turn, winner ->
-                                    viewModel.pushOnlineGameRoomState(code, status, stateMap, turn, winner)
-                                },
-                                onLeaveOnlineRoom = viewModel::leaveOnlineGameRoom,
-                                onDismissRoomError = viewModel::clearGameRoomError,
-                                onBack = { navController.popBackStack() },
-                                wallet = wallet,
-                                inviteCreators = inviteCreators,
-                                initialAutoJoinCode = pendingAutoJoin?.takeIf { it.first == GameType.LUDO }?.second,
-                                onAutoJoinConsumed = { viewModel.consumeAutoJoinGameRoom() },
-                                onOpenWallet = { navController.navigate(LumaRoutes.WALLET) },
-                                onInviteCreator = { creator, code, stake ->
-                                    viewModel.sendArcadeInviteToCreator(creator, GameType.LUDO, code, stake)
-                                },
-                                currentUserKey = viewModel.currentUserId,
-                                isOwnerAccount = viewModel.isOwnerAccount,
-                                leaderboard = ludoLeaderboard,
-                                onRefreshLeaderboard = viewModel::refreshLudoLeaderboard,
-                                onMatchCompleted = viewModel::recordLudoMatchCompleted
-                            )
-                        }
-
-                        composable(LumaRoutes.POOL_GAME) {
-                            val activeRoom by viewModel.activeGameRoom.collectAsStateWithLifecycle()
-                            val realtimeStatus by viewModel.gameRealtimeStatus.collectAsStateWithLifecycle()
-                            val isRoomBusy by viewModel.isGameRoomBusy.collectAsStateWithLifecycle()
-                            val roomError by viewModel.gameRoomError.collectAsStateWithLifecycle()
-                            val inviteCreators = remember(allCreators, viewModel.currentUserId) {
-                                allCreators.filter { it.userId != viewModel.currentUserId }
-                            }
-
-                            PoolGameScreen(
-                                playerName = profile?.displayName?.ifBlank { profile?.username } ?: "Player 1",
-                                activeRoom = activeRoom,
-                                realtimeStatus = realtimeStatus,
-                                isRoomBusy = isRoomBusy,
-                                roomError = roomError,
-                                onCreateOnlineRoom = { initialState, stakeCredits ->
-                                    viewModel.createOnlineGameRoom(GameType.POOL, initialState, stakeCredits)
-                                },
-                                onJoinOnlineRoom = { code ->
-                                    viewModel.joinOnlineGameRoom(code, GameType.POOL)
-                                },
-                                onPushOnlineState = { code, status, stateMap, turn, winner ->
-                                    viewModel.pushOnlineGameRoomState(code, status, stateMap, turn, winner)
-                                },
-                                onLeaveOnlineRoom = viewModel::leaveOnlineGameRoom,
-                                onDismissRoomError = viewModel::clearGameRoomError,
-                                onBack = { navController.popBackStack() },
-                                wallet = wallet,
-                                inviteCreators = inviteCreators,
-                                initialAutoJoinCode = pendingAutoJoin?.takeIf { it.first == GameType.POOL }?.second,
-                                onAutoJoinConsumed = { viewModel.consumeAutoJoinGameRoom() },
-                                onOpenWallet = { navController.navigate(LumaRoutes.WALLET) },
-                                onInviteCreator = { creator, code, stake ->
-                                    viewModel.sendArcadeInviteToCreator(creator, GameType.POOL, code, stake)
-                                },
-                                isOwnerAccount = viewModel.isOwnerAccount
                             )
                         }
                     }

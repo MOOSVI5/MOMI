@@ -13,6 +13,7 @@ object MomiRoles {
     const val MODERATOR = "MODERATOR"
     const val EDITOR = "EDITOR"
     const val ADMIN = "ADMIN"
+    const val OWNER_ADMIN_EMAIL = "syali6511@gmail.com"
 
     fun labelOf(role: String): String = when (role.uppercase()) {
         ADMIN -> "Admin"
@@ -400,7 +401,7 @@ data class CreditTransaction(
     val creditsAmount: Long = 0L,
     val priceUsd: Double = 0.0,
     val pricePkr: Long = 0L,
-    val paymentMethod: String = METHOD_PKR_TRANSFER,
+    val paymentMethod: String = METHOD_GOOGLE_PLAY,
     val paymentRef: String? = null,
     val giftKey: String? = null,
     val giftName: String? = null,
@@ -436,10 +437,6 @@ data class CreditTransaction(
         const val TYPE_PERK_UNLOCK = "PERK_UNLOCK"
         const val TYPE_POST_BOOST = "POST_BOOST"
         const val TYPE_OWNER_GRANT = "OWNER_GRANT"
-        const val TYPE_ARCADE_STAKE = "ARCADE_STAKE"
-        const val TYPE_ARCADE_WIN = "ARCADE_WIN"
-        const val TYPE_ARCADE_FEE = "ARCADE_FEE"
-        const val TYPE_ARCADE_REFUND = "ARCADE_REFUND"
 
         const val METHOD_GOOGLE_PLAY = "GOOGLE_PLAY"
         const val METHOD_PKR_TRANSFER = "PKR_TRANSFER"
@@ -546,7 +543,6 @@ data class AdMonetizationConfig(
     val admobBannerUnitId: String = "",
     val admobMrecUnitId: String = "",
     val admobInterstitialUnitId: String = "",
-    val startIoEnabled: Boolean = true,
     val partnerPromoTitle: String = "Featured Creator Deals & Partner Showcase",
     val partnerPromoSubtitle: String = "Explore verified creator collections, partner offers & exclusive community perks.",
     val partnerPromoCta: String = "Explore Partner",
@@ -611,7 +607,7 @@ object MomiCreditCatalog {
             productId = "momi_credits_50",
             title = "Starter Spark",
             credits = 50L,
-            bonusLabel = "Try gifting live creators & Arcade",
+            bonusLabel = "Try gifting live creators & boosts",
             fallbackPriceUsd = 0.99,
             fallbackPricePkr = 280L
         ),
@@ -619,7 +615,7 @@ object MomiCreditCatalog {
             productId = "momi_credits_200",
             title = "Creator Pack",
             credits = 200L,
-            bonusLabel = "Popular for live rooms & Ludo/Pool",
+            bonusLabel = "Popular for live rooms & post boosts",
             fallbackPriceUsd = 2.99,
             fallbackPricePkr = 840L,
             isPopular = true

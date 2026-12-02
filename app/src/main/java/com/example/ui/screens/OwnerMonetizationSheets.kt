@@ -74,7 +74,7 @@ import com.example.data.model.Post
 import com.example.data.model.UserProfile
 import com.example.data.model.UserWallet
 import com.example.ui.components.LumaAvatar
-import com.example.ui.components.MomiStartIoSession
+import com.example.ui.components.MomiAdSession
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,13 +97,12 @@ fun OwnerMonetizationAndPlaySheet(
     var copiedMigrationNotice by remember { mutableStateOf(false) }
     var confirmPurgeNonWhitelist by remember { mutableStateOf(false) }
     val isDebugAds = BuildConfig.DEBUG
-    val adDiagnostics by MomiStartIoSession.diagnostics.collectAsStateWithLifecycle()
+    val adDiagnostics by MomiAdSession.diagnostics.collectAsStateWithLifecycle()
 
     var admobEnabled by remember(currentConfig) { mutableStateOf(currentConfig.admobEnabled) }
     var admobBannerUnitId by remember(currentConfig) { mutableStateOf(currentConfig.admobBannerUnitId) }
     var admobMrecUnitId by remember(currentConfig) { mutableStateOf(currentConfig.admobMrecUnitId) }
     var admobInterstitialUnitId by remember(currentConfig) { mutableStateOf(currentConfig.admobInterstitialUnitId) }
-    var startIoEnabled by remember(currentConfig) { mutableStateOf(currentConfig.startIoEnabled) }
     var partnerPromoTitle by remember(currentConfig) { mutableStateOf(currentConfig.partnerPromoTitle) }
     var partnerPromoSubtitle by remember(currentConfig) { mutableStateOf(currentConfig.partnerPromoSubtitle) }
     var partnerPromoCta by remember(currentConfig) { mutableStateOf(currentConfig.partnerPromoCta) }
@@ -136,7 +135,7 @@ fun OwnerMonetizationAndPlaySheet(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Live AdMob & Start.io monetization synced across Android & Web.",
+                    text = "Live AdMob monetization synced across Android & Web.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -153,14 +152,13 @@ fun OwnerMonetizationAndPlaySheet(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Live Multi-Network Diagnostics",
+                            text = "Live AdMob Diagnostics",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         PlayInfoLine("Google AdMob", adDiagnostics.admobStatus)
-                        PlayInfoLine("Start.io SDK", "${adDiagnostics.sdkStatus} (App ID ${BuildConfig.STARTIO_APP_ID})")
-                        PlayInfoLine("Start.io Feed / MREC", "${adDiagnostics.nativeStatus} | ${adDiagnostics.mrecStatus}")
-                        PlayInfoLine("Start.io Banner", adDiagnostics.bannerStatus)
+                        PlayInfoLine("AdMob Feed MREC", adDiagnostics.mrecStatus)
+                        PlayInfoLine("AdMob Banner", adDiagnostics.bannerStatus)
                         PlayInfoLine("Interstitial", adDiagnostics.interstitialStatus)
                         PlayInfoLine(
                             "Ad Serving Mode",
@@ -185,7 +183,7 @@ fun OwnerMonetizationAndPlaySheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Configure AdMob & Start.io",
+                            text = "Configure Google AdMob",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -231,20 +229,6 @@ fun OwnerMonetizationAndPlaySheet(
 
                         HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Start.io SDK (Tier 2)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                Text("Collapsed cleanly until filled — never shows empty boxes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(checked = startIoEnabled, onCheckedChange = { startIoEnabled = it })
-                        }
-
-                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-
                         OutlinedTextField(
                             value = partnerPromoTitle,
                             onValueChange = { partnerPromoTitle = it },
@@ -276,7 +260,6 @@ fun OwnerMonetizationAndPlaySheet(
                                         admobBannerUnitId = admobBannerUnitId.trim(),
                                         admobMrecUnitId = admobMrecUnitId.trim(),
                                         admobInterstitialUnitId = admobInterstitialUnitId.trim(),
-                                        startIoEnabled = startIoEnabled,
                                         partnerPromoTitle = partnerPromoTitle.trim(),
                                         partnerPromoSubtitle = partnerPromoSubtitle.trim(),
                                         partnerPromoCta = partnerPromoCta.trim()
@@ -317,7 +300,7 @@ fun OwnerMonetizationAndPlaySheet(
                         )
                         PlayChecklistRow("Zero broad storage permissions (Photo Picker only)")
                         PlayChecklistRow("Explicit Sponsored labeling + https:// external browser launch for Direct Links")
-                        PlayChecklistRow("ProGuard keep rules configured for AdMob & Start.io in Release .aab")
+                        PlayChecklistRow("ProGuard keep rules configured for AdMob in Release .aab")
                         PlayChecklistRow("100% Supabase Auth, PostgreSQL, Realtime WebSockets & Storage")
                     }
                 }
@@ -526,11 +509,6 @@ fun OwnerMonetizationAndPlaySheet(
                         title = "Google AdMob Console",
                         subtitle = "Manage Android App ID & Banner / MREC / Interstitial Ad Units",
                         onClick = { runCatching { uriHandler.openUri("https://admob.google.com") } }
-                    )
-                    PortalLinkButton(
-                        title = "Start.io Publisher Portal",
-                        subtitle = "Link Play Store listing & view impressions / eCPM",
-                        onClick = { runCatching { uriHandler.openUri("https://portal.start.io") } }
                     )
                     PortalLinkButton(
                         title = "Supabase Realtime Replication & Tables",

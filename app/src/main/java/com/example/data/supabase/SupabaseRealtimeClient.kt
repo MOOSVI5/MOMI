@@ -57,6 +57,7 @@ class SupabaseRealtimeClient(
     private val _events = MutableSharedFlow<SupabaseRealtimeEvent>(extraBufferCapacity = 128)
     val events: SharedFlow<SupabaseRealtimeEvent> = _events.asSharedFlow()
 
+    private val stateLock = Any()
     private val refCounter = AtomicInteger(1)
     @Volatile private var activeScope: CoroutineScope? = null
     @Volatile private var tokenProvider: () -> String? = { MomiSupabaseClient.activeSession?.accessToken }
@@ -81,17 +82,24 @@ class SupabaseRealtimeClient(
             )
             return
         }
-        val alreadyRunning = !stopped && activeSocket != null &&
-            _connectionState.value.state != SupabaseRealtimeConnectionState.DISCONNECTED
-        activeScope = scope
-        tokenProvider = accessTokenProvider
-        if (alreadyRunning && !forceReconnect) {
+        var shouldUpdateTokenOnly = false
+        synchronized(stateLock) {
+            val alreadyRunning = !stopped && activeSocket != null &&
+                _connectionState.value.state != SupabaseRealtimeConnectionState.DISCONNECTED
+            activeScope = scope
+            tokenProvider = accessTokenProvider
+            if (alreadyRunning && !forceReconnect) {
+                shouldUpdateTokenOnly = true
+            } else {
+                stopped = false
+                reconnectAttempts = 0
+                usedWildcardFallback = false
+            }
+        }
+        if (shouldUpdateTokenOnly) {
             updateAccessToken(accessTokenProvider())
             return
         }
-        stopped = false
-        reconnectAttempts = 0
-        usedWildcardFallback = false
         openSocket()
     }
 
@@ -116,7 +124,7 @@ class SupabaseRealtimeClient(
 
     fun updateAccessToken(accessToken: String?) {
         val clean = accessToken?.trim().orEmpty()
-        val socket = activeSocket ?: return
+        val socket = synchronized(stateLock) { activeSocket } ?: return
         if (clean.isEmpty()) return
         val frame = JSONObject().apply {
             put("topic", REALTIME_TOPIC)
@@ -124,17 +132,25 @@ class SupabaseRealtimeClient(
             put("payload", JSONObject().put("access_token", clean))
             put("ref", refCounter.getAndIncrement().toString())
         }
-        socket.send(frame.toString())
+        runCatching { socket.send(frame.toString()) }
     }
 
     fun disconnect() {
-        stopped = true
-        reconnectJob?.cancel()
-        reconnectJob = null
-        heartbeatJob?.cancel()
-        heartbeatJob = null
-        activeSocket?.close(1000, "Client closing")
-        activeSocket = null
+        val oldSocket: WebSocket?
+        val oldReconnect: Job?
+        val oldHeartbeat: Job?
+        synchronized(stateLock) {
+            stopped = true
+            oldReconnect = reconnectJob
+            reconnectJob = null
+            oldHeartbeat = heartbeatJob
+            heartbeatJob = null
+            oldSocket = activeSocket
+            activeSocket = null
+        }
+        oldReconnect?.cancel()
+        oldHeartbeat?.cancel()
+        runCatching { oldSocket?.close(1000, "Client closing") }
         _connectionState.value = SupabaseRealtimeStatus(
             state = SupabaseRealtimeConnectionState.DISCONNECTED,
             detail = "Realtime disconnected"
@@ -142,22 +158,34 @@ class SupabaseRealtimeClient(
     }
 
     private fun openSocket() {
-        if (stopped) return
         val wsUrl = buildRealtimeWebSocketUrl(rawBaseUrl, rawAnonKey)
         if (wsUrl.isEmpty()) return
 
-        reconnectJob?.cancel()
-        heartbeatJob?.cancel()
-        activeSocket?.cancel()
-        activeSocket = null
+        val oldReconnect: Job?
+        val oldHeartbeat: Job?
+        val oldSocket: WebSocket?
+        val attemptsSnapshot: Int
+        synchronized(stateLock) {
+            if (stopped) return
+            oldReconnect = reconnectJob
+            reconnectJob = null
+            oldHeartbeat = heartbeatJob
+            heartbeatJob = null
+            oldSocket = activeSocket
+            activeSocket = null
+            attemptsSnapshot = reconnectAttempts
+        }
+        oldReconnect?.cancel()
+        oldHeartbeat?.cancel()
+        runCatching { oldSocket?.cancel() }
 
         _connectionState.value = SupabaseRealtimeStatus(
-            state = if (reconnectAttempts > 0) {
+            state = if (attemptsSnapshot > 0) {
                 SupabaseRealtimeConnectionState.RECONNECTING
             } else {
                 SupabaseRealtimeConnectionState.CONNECTING
             },
-            detail = if (reconnectAttempts > 0) {
+            detail = if (attemptsSnapshot > 0) {
                 "Reconnecting Realtime WebSocket..."
             } else {
                 "Connecting Supabase Realtime..."
@@ -165,10 +193,21 @@ class SupabaseRealtimeClient(
         )
 
         val request = Request.Builder().url(wsUrl).build()
-        activeSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
+        val created = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                reconnectAttempts = 0
-                usedWildcardFallback = false
+                val isCurrent = synchronized(stateLock) {
+                    if (stopped || webSocket !== activeSocket) {
+                        false
+                    } else {
+                        reconnectAttempts = 0
+                        usedWildcardFallback = false
+                        true
+                    }
+                }
+                if (!isCurrent) {
+                    runCatching { webSocket.close(1000, "Superseded") }
+                    return
+                }
                 val token = tokenProvider()?.trim().takeUnless { it.isNullOrEmpty() }
                     ?: rawAnonKey.trim().takeIf { MomiSupabaseSchema.isLegacyJwtKey(it) }
                 val joinMsg = buildJoinPayload(
@@ -177,69 +216,118 @@ class SupabaseRealtimeClient(
                     accessToken = token,
                     tables = MomiSupabaseSchema.TABLES.toList()
                 )
-                webSocket.send(joinMsg)
-                startHeartbeat(webSocket)
+                val sent = runCatching { webSocket.send(joinMsg) }.getOrDefault(false)
+                if (sent) {
+                    startHeartbeat(webSocket)
+                } else {
+                    scheduleReconnect("Initial join send failed", expectedSocket = webSocket)
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                val isCurrent = synchronized(stateLock) { !stopped && webSocket === activeSocket }
+                if (!isCurrent) return
                 handleIncomingMessage(webSocket, text)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(code, reason)
+                runCatching { webSocket.close(code, reason) }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (!stopped && webSocket == activeSocket) {
-                    scheduleReconnect("Socket closed ($code)")
-                }
+                scheduleReconnect("Socket closed ($code)", expectedSocket = webSocket)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.w(TAG, "Supabase Realtime WebSocket error: ${t.message}")
-                if (!stopped && webSocket == activeSocket) {
-                    scheduleReconnect(t.message ?: "WebSocket connection interrupted")
-                }
+                scheduleReconnect(t.message ?: "WebSocket connection interrupted", expectedSocket = webSocket)
             }
         })
+        val keepNew = synchronized(stateLock) {
+            if (stopped) {
+                false
+            } else {
+                activeSocket = created
+                true
+            }
+        }
+        if (!keepNew) {
+            runCatching { created.cancel() }
+        }
     }
 
     private fun startHeartbeat(webSocket: WebSocket) {
-        heartbeatJob?.cancel()
-        val scope = activeScope ?: return
-        heartbeatJob = scope.launch(Dispatchers.IO) {
-            while (isActive && !stopped && activeSocket == webSocket) {
+        val prevHeartbeat: Job?
+        val scope: CoroutineScope?
+        synchronized(stateLock) {
+            if (stopped || activeSocket !== webSocket) return
+            prevHeartbeat = heartbeatJob
+            scope = activeScope
+        }
+        prevHeartbeat?.cancel()
+        val safeScope = scope ?: return
+        val nextJob = safeScope.launch(Dispatchers.IO) {
+            while (isActive) {
                 delay(HEARTBEAT_INTERVAL_MS)
-                if (stopped || activeSocket != webSocket) break
+                val stillActive = synchronized(stateLock) { !stopped && activeSocket === webSocket }
+                if (!stillActive) break
                 val hb = JSONObject().apply {
                     put("topic", "phoenix")
                     put("event", "heartbeat")
                     put("payload", JSONObject())
                     put("ref", refCounter.getAndIncrement().toString())
                 }
-                if (!webSocket.send(hb.toString())) {
+                val sent = runCatching { webSocket.send(hb.toString()) }.getOrDefault(false)
+                if (!sent) {
                     break
                 }
             }
         }
+        synchronized(stateLock) {
+            if (stopped || activeSocket !== webSocket) {
+                nextJob.cancel()
+            } else {
+                heartbeatJob = nextJob
+            }
+        }
     }
 
-    private fun scheduleReconnect(reason: String) {
-        heartbeatJob?.cancel()
-        activeSocket = null
-        if (stopped) return
-        val scope = activeScope ?: return
-        reconnectJob?.cancel()
-        reconnectAttempts += 1
-        val backoffMs = minOf(20_000L, 1_500L * (1L shl minOf(4, reconnectAttempts - 1)))
+    private fun scheduleReconnect(reason: String, expectedSocket: WebSocket? = null) {
+        val prevHeartbeat: Job?
+        val prevReconnect: Job?
+        val scope: CoroutineScope?
+        val backoffMs: Long
+        synchronized(stateLock) {
+            if (stopped) return
+            if (expectedSocket != null && activeSocket !== expectedSocket) return
+            prevHeartbeat = heartbeatJob
+            heartbeatJob = null
+            prevReconnect = reconnectJob
+            reconnectJob = null
+            activeSocket = null
+            scope = activeScope
+            reconnectAttempts += 1
+            backoffMs = minOf(20_000L, 1_500L * (1L shl minOf(4, reconnectAttempts - 1)))
+        }
+        prevHeartbeat?.cancel()
+        prevReconnect?.cancel()
+        val safeScope = scope ?: return
         _connectionState.value = SupabaseRealtimeStatus(
             state = SupabaseRealtimeConnectionState.RECONNECTING,
             detail = "Reconnecting Realtime ($reason)..."
         )
-        reconnectJob = scope.launch(Dispatchers.IO) {
+        val job = safeScope.launch(Dispatchers.IO) {
             delay(backoffMs)
-            if (!stopped) {
+            val shouldOpen = synchronized(stateLock) { !stopped }
+            if (shouldOpen) {
                 openSocket()
+            }
+        }
+        synchronized(stateLock) {
+            if (stopped) {
+                job.cancel()
+            } else {
+                reconnectJob = job
             }
         }
     }
@@ -257,18 +345,29 @@ class SupabaseRealtimeClient(
                             state = SupabaseRealtimeConnectionState.CONNECTED,
                             detail = "Realtime WebSocket Live (Posts, Comments & Likes)"
                         )
-                    } else if (!usedWildcardFallback && !stopped && webSocket == activeSocket) {
-                        usedWildcardFallback = true
-                        val token = tokenProvider()?.trim().takeUnless { it.isNullOrEmpty() }
-                            ?: rawAnonKey.trim().takeIf { MomiSupabaseSchema.isLegacyJwtKey(it) }
-                        webSocket.send(
-                            buildJoinPayload(
-                                topic = REALTIME_TOPIC,
-                                ref = refCounter.getAndIncrement().toString(),
-                                accessToken = token,
-                                tables = emptyList()
-                            )
-                        )
+                    } else {
+                        val shouldFallback = synchronized(stateLock) {
+                            if (!usedWildcardFallback && !stopped && webSocket === activeSocket) {
+                                usedWildcardFallback = true
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (shouldFallback) {
+                            val token = tokenProvider()?.trim().takeUnless { it.isNullOrEmpty() }
+                                ?: rawAnonKey.trim().takeIf { MomiSupabaseSchema.isLegacyJwtKey(it) }
+                            runCatching {
+                                webSocket.send(
+                                    buildJoinPayload(
+                                        topic = REALTIME_TOPIC,
+                                        ref = refCounter.getAndIncrement().toString(),
+                                        accessToken = token,
+                                        tables = emptyList()
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -278,7 +377,7 @@ class SupabaseRealtimeClient(
                 }
             }
             "phx_error" -> {
-                if (!stopped) scheduleReconnect("Channel error")
+                scheduleReconnect("Channel error", expectedSocket = webSocket)
             }
         }
     }

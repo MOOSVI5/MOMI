@@ -116,7 +116,6 @@ import com.example.data.model.UserWallet
 import com.example.ui.components.EditProfileDialog
 import com.example.ui.components.FollowListBottomSheet
 import com.example.ui.components.LumaAvatar
-import com.example.ui.components.MomiStartIoSession
 import com.example.ui.components.PostMediaImage
 import com.example.ui.components.VideoNormalizationInfoTooltip
 import com.example.ui.theme.AppColorScheme
@@ -756,7 +755,7 @@ fun ProfileScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("AdMob & Start.io Setup", fontWeight = FontWeight.Bold)
+                        Text("AdMob & Monetization Setup", fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(
                         onClick = {

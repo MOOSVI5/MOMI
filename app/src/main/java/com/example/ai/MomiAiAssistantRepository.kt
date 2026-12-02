@@ -172,9 +172,9 @@ class MomiAiAssistantRepository(
                     "• Tap any video card on Home or Reels to start playback immediately.\n" +
                     "• If an older draft shows loading, pull down to refresh so Supabase fetches the latest media URL."
             }
-            listOf("monetiz", "earn", "admob", "start.io", "credit", "wallet", "market", "sell", "shop").any { q.contains(it) } -> {
+            listOf("monetiz", "earn", "admob", "credit", "wallet", "market", "sell", "shop").any { q.contains(it) } -> {
                 "Ways to monetize on Momi:\n" +
-                    "1. Open Owner Admin Console -> Play & Ads to configure AdMob Banner/Interstitial/Rewarded IDs and Start.io App ID.\n" +
+                    "1. Open Owner Admin Console -> Play & Ads to configure AdMob Banner/MREC/Interstitial Unit IDs.\n" +
                     "2. Sell digital or physical items in Momi Marketplace with verified merchant badges.\n" +
                     "3. Enable creator gifts & Credits inside Wallet and Live rooms."
             }
@@ -189,7 +189,7 @@ class MomiAiAssistantRepository(
                     "• Captions & Reels ideas (ask: \"Write a caption for my café clip\")\n" +
                     "• Pages & Community Groups growth tips\n" +
                     "• Video playback & upload troubleshooting\n" +
-                    "• AdMob / Start.io monetization & Marketplace setup\n\n" +
+                    "• AdMob monetization & Marketplace setup\n\n" +
                     "Tip: For open-ended AI brainstorming, tap 'Gemini Key' above to paste a Google Gemini API key anytime."
             }
         }

@@ -37,8 +37,6 @@
     <string name="video_normalization_tooltip_dismiss">Got it</string>
     <string name="video_preview_opt_tooltip_title">Video Optimization Details</string>
     <string name="video_preview_opt_cd">View video resolution, frame rate, and estimated size after transcoding</string>
-    <string name="nav_games">Games</string>
-    <string name="games_title">Momi Arcade</string>
     <string name="write_comment_placeholder">Write a comment...</string>
     <string name="hide_comments_action">Hide comments</string>
     <string name="delete_comment_title">Delete comment?</string>
@@ -47,5 +45,12 @@
     <string name="cancel_action">Cancel</string>
     <string name="delete_comment_cd">Delete comment</string>
     <string name="like_comment_cd">Like comment</string>
+    <string name="auth_tab_sign_in">Sign In</string>
+    <string name="auth_tab_create_account">Create Account</string>
+    <string name="auth_create_account_with_email">Create Account with Email</string>
+    <string name="auth_sign_in_subtitle">Sign in to share moments, stories, clips &amp; shop across Android and Web.</string>
+    <string name="auth_create_account_subtitle">Create your Momi account to share moments, stories, clips &amp; shop.</string>
+    <string name="auth_checking_saved_account">Checking for saved Google account...</string>
+    <string name="auth_restoring_session">Restoring your session...</string>
 </resources>
 

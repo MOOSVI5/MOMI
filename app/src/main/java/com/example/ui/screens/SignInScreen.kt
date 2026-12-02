@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
@@ -36,6 +38,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +57,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,7 +66,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
-import com.example.auth.attemptAutoSignIn
+import com.example.R
+import com.example.auth.MomiAuthStateManager
 import com.example.auth.onEmailPasswordAuthClicked
 import com.example.auth.onForgotPasswordClicked
 import com.example.auth.onGoogleSignInClicked
@@ -86,7 +93,7 @@ fun SignInScreen(
         }
     }
 
-    var isAutoChecking by remember { mutableStateOf(true) }
+    var isAutoChecking by remember { mutableStateOf(false) }
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
@@ -107,18 +114,15 @@ fun SignInScreen(
     var whatsappOtpInput by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                isAutoChecking = false
-                onAuthSuccess()
-            },
-            onUnauthenticated = {
-                isAutoChecking = false
-            },
-            scope = coroutineScope
-        )
+        isAutoChecking = true
+        try {
+            MomiAuthStateManager.tryGoogleAutoSignInIfEnabled(
+                context = context,
+                credentialManager = credentialManager
+            )
+        } finally {
+            isAutoChecking = false
+        }
     }
 
     Box(
@@ -149,7 +153,7 @@ fun SignInScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -169,7 +173,7 @@ fun SignInScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
                     text = "Momi",
@@ -181,13 +185,66 @@ fun SignInScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Sign in with Supabase to share moments, stories, clips & shop across Android and Web.",
+                    text = if (isSignUpMode) {
+                        stringResource(R.string.auth_create_account_subtitle)
+                    } else {
+                        stringResource(R.string.auth_sign_in_subtitle)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(18.dp))
+
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    SegmentedButton(
+                        selected = !isSignUpMode,
+                        onClick = {
+                            isSignUpMode = false
+                            pendingVerificationEmail = null
+                            errorMessage = null
+                            infoMessage = null
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        enabled = !isSigningIn,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("auth_mode_sign_in_tab")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.auth_tab_sign_in),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    SegmentedButton(
+                        selected = isSignUpMode,
+                        onClick = {
+                            isSignUpMode = true
+                            showEmailForm = true
+                            showWhatsAppForm = false
+                            pendingVerificationEmail = null
+                            errorMessage = null
+                            infoMessage = null
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        enabled = !isSigningIn,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("auth_mode_create_account_tab")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.auth_tab_create_account),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
 
                 if (infoMessage != null) {
                     Box(
@@ -213,13 +270,13 @@ fun SignInScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
+                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
                         Text(
                             text = errorMessage ?: "",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.secondary,
+                            color = MaterialTheme.colorScheme.error,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -252,7 +309,7 @@ fun SignInScreen(
                             }
                         )
                     },
-                    enabled = !isSigningIn && !isAutoChecking,
+                    enabled = !isSigningIn,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -263,10 +320,10 @@ fun SignInScreen(
                         .height(52.dp)
                         .testTag("google_sign_in_button")
                 ) {
-                    if (isSigningIn || isAutoChecking) {
+                    if (isSigningIn) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             strokeWidth = 2.5.dp
                         )
                     } else {
@@ -294,7 +351,7 @@ fun SignInScreen(
                         showWhatsAppForm = !showWhatsAppForm
                         if (showWhatsAppForm) showEmailForm = false
                     },
-                    enabled = !isSigningIn && !isAutoChecking,
+                    enabled = !isSigningIn,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -304,7 +361,7 @@ fun SignInScreen(
                     Icon(
                         imageVector = Icons.Filled.Phone,
                         contentDescription = null,
-                        tint = Color(0xFF16A34A),
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .padding(end = 8.dp)
                             .size(18.dp)
@@ -314,6 +371,39 @@ fun SignInScreen(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+
+                if (!showEmailForm) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            errorMessage = null
+                            infoMessage = null
+                            isSignUpMode = true
+                            showEmailForm = true
+                            showWhatsAppForm = false
+                            pendingVerificationEmail = null
+                        },
+                        enabled = !isSigningIn,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("create_account_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PersonAdd,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.auth_create_account_with_email),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
 
                 AnimatedVisibility(visible = showWhatsAppForm) {
@@ -370,8 +460,8 @@ fun SignInScreen(
                                 enabled = !isSigningIn && whatsappOtpInput.length >= 4,
                                 shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF16A34A),
-                                    contentColor = Color.White
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -405,7 +495,9 @@ fun SignInScreen(
                                         )
                                     },
                                     enabled = !isSigningIn,
-                                    modifier = Modifier.testTag("resend_whatsapp_otp_button")
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("resend_whatsapp_otp_button")
                                 ) {
                                     Text("Resend Code", style = MaterialTheme.typography.bodySmall)
                                 }
@@ -414,7 +506,8 @@ fun SignInScreen(
                                         pendingWhatsAppPhone = null
                                         whatsappOtpInput = ""
                                         errorMessage = null
-                                    }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text("Change Number", style = MaterialTheme.typography.bodySmall)
                                 }
@@ -482,11 +575,11 @@ fun SignInScreen(
                                         scope = coroutineScope
                                     )
                                 },
-                                enabled = !isSigningIn && !isAutoChecking && whatsappPhoneInput.isNotBlank(),
+                                enabled = !isSigningIn && whatsappPhoneInput.isNotBlank(),
                                 shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF16A34A),
-                                    contentColor = Color.White
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -512,10 +605,18 @@ fun SignInScreen(
                             showEmailForm = !showEmailForm
                             if (showEmailForm) showWhatsAppForm = false
                         },
-                        modifier = Modifier.testTag("toggle_email_login_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("toggle_email_login_button")
                     ) {
                         Text(
-                            text = if (showEmailForm) "Hide Email Login" else "Use Email & Password",
+                            text = if (showEmailForm) {
+                                "Hide Email Form"
+                            } else if (isSignUpMode) {
+                                "Show Create Account Form"
+                            } else {
+                                "Sign In with Email"
+                            },
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -596,7 +697,9 @@ fun SignInScreen(
                                             scope = coroutineScope
                                         )
                                     },
-                                    modifier = Modifier.testTag("resend_otp_button")
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("resend_otp_button")
                                 ) {
                                     Text("Resend Code", style = MaterialTheme.typography.bodySmall)
                                 }
@@ -606,7 +709,8 @@ fun SignInScreen(
                                         otpCodeInput = ""
                                         isSignUpMode = false
                                         errorMessage = null
-                                    }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text("Back to Sign In", style = MaterialTheme.typography.bodySmall)
                                 }
@@ -657,7 +761,7 @@ fun SignInScreen(
                                     .testTag("password_input")
                             )
 
-                            OutlinedButton(
+                            Button(
                                 onClick = {
                                     errorMessage = null
                                     infoMessage = null
@@ -685,7 +789,7 @@ fun SignInScreen(
                                         scope = coroutineScope
                                     )
                                 },
-                                enabled = !isSigningIn && !isAutoChecking,
+                                enabled = !isSigningIn,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -712,6 +816,7 @@ fun SignInScreen(
                                     },
                                     modifier = Modifier
                                         .align(Alignment.CenterHorizontally)
+                                        .heightIn(min = 48.dp)
                                         .testTag("forgot_password_button")
                                 ) {
                                     Text(
@@ -730,6 +835,7 @@ fun SignInScreen(
                                 },
                                 modifier = Modifier
                                     .align(Alignment.CenterHorizontally)
+                                    .heightIn(min = 48.dp)
                                     .testTag("switch_auth_mode_button")
                             ) {
                                 Text(
@@ -748,7 +854,7 @@ fun SignInScreen(
                 if (isAutoChecking) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Restoring your Supabase session...",
+                        text = stringResource(R.string.auth_checking_saved_account),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center

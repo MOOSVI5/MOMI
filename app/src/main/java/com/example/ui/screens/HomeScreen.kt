@@ -75,7 +75,6 @@ import kotlinx.coroutines.delay
 import com.example.ui.components.LumaAvatar
 import com.example.ui.components.MomiInlineFeedAdCard
 import com.example.ui.components.PostCard
-import com.example.ui.components.rememberStartIoNativeAds
 import com.example.ui.theme.LumaScriptFamily
 
 @Composable
@@ -135,10 +134,6 @@ fun HomeScreen(
     var feedMuted by remember { mutableStateOf(true) }
     var manualPlayingPostId by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
-    val nativeAdState = rememberStartIoNativeAds(
-        count = 3,
-        enabled = monetizationConfig.startIoEnabled
-    )
 
     val displayedPosts = remember(posts, feedFilter, profile?.username) {
         when (feedFilter) {
@@ -811,7 +806,6 @@ fun HomeScreen(
                     if (index % 3 == 0) {
                         MomiInlineFeedAdCard(
                             slotIndex = index / 3,
-                            nativeAdState = nativeAdState,
                             monetizationConfig = monetizationConfig
                         )
                     }

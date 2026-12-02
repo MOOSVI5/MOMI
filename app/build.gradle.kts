@@ -38,7 +38,6 @@ android {
       return (fromEnv ?: fromFile ?: fallback).replace("\\", "\\\\").replace("\"", "\\\"")
     }
 
-    val startIoAppId = resolveEnv("STARTIO_APP_ID", "210719378")
     val admobAppId = resolveEnv("ADMOB_APP_ID", "ca-app-pub-3940256099942544~3347511713")
     val admobBannerUnitId = resolveEnv("ADMOB_BANNER_UNIT_ID", "ca-app-pub-3940256099942544/6300978111")
     val admobMrecUnitId = resolveEnv("ADMOB_MREC_UNIT_ID", "ca-app-pub-3940256099942544/6300978111")
@@ -49,9 +48,7 @@ android {
     val ciBuildNumber = System.getenv("GITHUB_RUN_NUMBER")?.trim()?.toIntOrNull() ?: 0
     val buildCommit = System.getenv("GITHUB_SHA")?.trim()?.take(7)?.takeIf { it.isNotEmpty() } ?: "local"
 
-    manifestPlaceholders["startIoAppId"] = startIoAppId
     manifestPlaceholders["admobAppId"] = admobAppId
-    buildConfigField("String", "STARTIO_APP_ID", "\"$startIoAppId\"")
     buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
     buildConfigField("String", "ADMOB_BANNER_UNIT_ID", "\"$admobBannerUnitId\"")
     buildConfigField("String", "ADMOB_MREC_UNIT_ID", "\"$admobMrecUnitId\"")
@@ -120,7 +117,6 @@ secrets {
   defaultPropertiesFileName = ".env.example"
   ignoreList.addAll(
     listOf(
-      "STARTIO_APP_ID",
       "ADMOB_APP_ID",
       "ADMOB_BANNER_UNIT_ID",
       "ADMOB_MREC_UNIT_ID",
@@ -163,7 +159,6 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
-  implementation(libs.startapp.inapp.sdk)
   implementation(libs.play.services.ads)
   implementation(libs.billing.ktx)
   implementation(libs.androidx.media3.exoplayer)
