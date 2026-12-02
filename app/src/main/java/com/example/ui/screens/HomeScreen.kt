@@ -27,8 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Campaign
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
@@ -114,8 +112,6 @@ fun HomeScreen(
     onRetrySync: () -> Unit = {},
     isAdminViewActive: Boolean = false,
     monetizationConfig: AdMonetizationConfig = AdMonetizationConfig(),
-    dismissedAnnouncementId: String = "",
-    onDismissAnnouncement: (String) -> Unit = {},
     onBoostPost: (Post) -> Unit = {},
     onToggleRecommendedPost: (Post, Boolean) -> Unit = { _, _ -> },
     onLikesClick: (Post) -> Unit = {},
@@ -585,91 +581,6 @@ fun HomeScreen(
                     thickness = 0.5.dp,
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                 )
-            }
-
-            val annTitle = monetizationConfig.announcementTitle.trim()
-            val annBody = monetizationConfig.announcementBody.trim()
-            val annId = monetizationConfig.announcementId.ifBlank { "ann_${annTitle.hashCode()}" }
-            if ((annTitle.isNotBlank() || annBody.isNotBlank()) && dismissedAnnouncementId != annId) {
-                item(key = "in_app_announcement_$annId") {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                            .testTag("home_announcement_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Campaign,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = annTitle.ifBlank { "Momi Update" },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (monetizationConfig.latestVersionName.isNotBlank()) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.primary
-                                        ) {
-                                            Text(
-                                                text = "v${monetizationConfig.latestVersionName}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                if (annBody.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = annBody,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
-                                    )
-                                }
-                                if (monetizationConfig.releaseNotes.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = monetizationConfig.releaseNotes,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { onDismissAnnouncement(annId) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("dismiss_announcement_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Dismiss announcement",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-                }
             }
 
             if (displayedPosts.isEmpty() && isFeedLoading) {

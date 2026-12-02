@@ -434,7 +434,6 @@ private fun LumaApp(
     val pages by viewModel.pages.collectAsStateWithLifecycle()
     val groups by viewModel.groups.collectAsStateWithLifecycle()
     val showcaseAccounts by viewModel.showcaseAccounts.collectAsStateWithLifecycle()
-    val dismissedAnnouncementId by viewModel.dismissedAnnouncementId.collectAsStateWithLifecycle()
     val isFeedLoading by viewModel.isFeedLoading.collectAsStateWithLifecycle()
     val postLikersByPostId by viewModel.postLikersByPostId.collectAsStateWithLifecycle()
     val postViewersByPostId by viewModel.postViewersByPostId.collectAsStateWithLifecycle()
@@ -901,8 +900,6 @@ private fun LumaApp(
                                 monetizationConfig = monetizationConfig,
                                 isFeedLoading = isFeedLoading,
                                 onRetrySync = { viewModel.syncFeedNow() },
-                                dismissedAnnouncementId = dismissedAnnouncementId.orEmpty(),
-                                onDismissAnnouncement = viewModel::dismissInAppAnnouncement,
                                 onBoostPost = { post -> pendingBoostPost = post },
                                 onToggleRecommendedPost = { post, recommended ->
                                     viewModel.adminSetPostRecommended(post, recommended)
@@ -1262,7 +1259,6 @@ private fun LumaApp(
                                 onDeleteShowcasePost = { postId -> viewModel.deletePost(postId) },
                                 onDeleteShowcaseStory = viewModel::deleteShowcaseStory,
                                 onBoostPostWithShowcase = viewModel::boostPostMetricsWithShowcase,
-                                onPublishInAppAnnouncement = viewModel::publishInAppAnnouncement,
                                 onMergeLegacyProfile = viewModel::mergeLegacyProfileIntoMine,
                                 monetizationConfig = monetizationConfig,
                                 isSavingMonetization = isProcessingWalletAction,

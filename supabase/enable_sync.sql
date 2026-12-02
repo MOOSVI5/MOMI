@@ -119,39 +119,10 @@ CREATE TABLE IF NOT EXISTS public.showcase_accounts (
 ALTER TABLE public.showcase_accounts ADD COLUMN IF NOT EXISTS avatar_url text;
 ALTER TABLE public.showcase_accounts ADD COLUMN IF NOT EXISTS is_verified boolean NOT NULL DEFAULT true;
 
-CREATE TABLE IF NOT EXISTS public.game_rooms (
-  id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
-  code text NOT NULL UNIQUE CHECK (code ~ '^[0-9]{6}$'),
-  game text NOT NULL CHECK (game IN ('LUDO', 'POOL')),
-  player1_uid text NOT NULL DEFAULT '',
-  player1_name text NOT NULL DEFAULT 'Player 1',
-  player2_uid text NOT NULL DEFAULT '',
-  player2_name text NOT NULL DEFAULT '',
-  status text NOT NULL DEFAULT 'WAITING' CHECK (status IN ('WAITING', 'PLAYING', 'FINISHED')),
-  state jsonb NOT NULL DEFAULT '{}'::jsonb,
-  turn integer NOT NULL DEFAULT 1 CHECK (turn IN (1, 2)),
-  winner text NOT NULL DEFAULT '',
-  winner_uid text NOT NULL DEFAULT '',
-  stake_credits bigint NOT NULL DEFAULT 0 CHECK (stake_credits >= 0),
-  admin_fee_credits bigint NOT NULL DEFAULT 0 CHECK (admin_fee_credits >= 0),
-  winner_payout_credits bigint NOT NULL DEFAULT 0 CHECK (winner_payout_credits >= 0),
-  settled boolean NOT NULL DEFAULT false,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-ALTER TABLE public.game_rooms ADD COLUMN IF NOT EXISTS player1_uid text NOT NULL DEFAULT '';
-ALTER TABLE public.game_rooms ADD COLUMN IF NOT EXISTS player2_uid text NOT NULL DEFAULT '';
-ALTER TABLE public.game_rooms ADD COLUMN IF NOT EXISTS winner_uid text NOT NULL DEFAULT '';
-ALTER TABLE public.game_rooms ADD COLUMN IF NOT EXISTS stake_credits bigint NOT NULL DEFAULT 0;
-ALTER TABLE public.game_rooms ADD COLUMN IF NOT EXISTS admin_fee_credits bigint NOT NULL DEFAULT 0;
-ALTER TABLE public.game_rooms ADD COLUMN IF NOT EXISTS winner_payout_credits bigint NOT NULL DEFAULT 0;
-ALTER TABLE public.game_rooms ADD COLUMN IF NOT EXISTS settled boolean NOT NULL DEFAULT false;
-CREATE INDEX IF NOT EXISTS idx_game_rooms_code ON public.game_rooms(code);
-
 ALTER TABLE public.credit_transactions ADD COLUMN IF NOT EXISTS price_pkr bigint NOT NULL DEFAULT 0;
 ALTER TABLE public.credit_transactions DROP CONSTRAINT IF EXISTS credit_transactions_type_check;
 ALTER TABLE public.credit_transactions ADD CONSTRAINT credit_transactions_type_check
-  CHECK (type IN ('TOP_UP', 'GIFT', 'PERK_UNLOCK', 'POST_BOOST', 'OWNER_GRANT', 'ARCADE_STAKE', 'ARCADE_WIN', 'ARCADE_FEE', 'ARCADE_REFUND'));
+  CHECK (type IN ('TOP_UP', 'GIFT', 'PERK_UNLOCK', 'POST_BOOST', 'OWNER_GRANT'));
 ALTER TABLE public.credit_transactions DROP CONSTRAINT IF EXISTS credit_transactions_credits_amount_check;
 ALTER TABLE public.credit_transactions ADD CONSTRAINT credit_transactions_credits_amount_check
   CHECK (credits_amount >= 0);
@@ -167,7 +138,6 @@ ALTER TABLE public.page_follows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.group_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.showcase_accounts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.game_rooms ENABLE ROW LEVEL SECURITY;
 
 -- 3. Table RLS Policies for all Momi tables
 DROP POLICY IF EXISTS profiles_sync_write ON public.profiles;
@@ -266,10 +236,6 @@ DROP POLICY IF EXISTS showcase_accounts_sync_write ON public.showcase_accounts;
 CREATE POLICY showcase_accounts_sync_write ON public.showcase_accounts
   FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
-DROP POLICY IF EXISTS game_rooms_sync_write ON public.game_rooms;
-CREATE POLICY game_rooms_sync_write ON public.game_rooms
-  FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
-
 -- 4. Ensure public Storage buckets exist for images, avatars, videos & audio
 INSERT INTO storage.buckets (id, name, public, file_size_limit)
 VALUES
@@ -330,8 +296,7 @@ DECLARE
     'page_follows',
     'groups',
     'group_members',
-    'showcase_accounts',
-    'game_rooms'
+    'showcase_accounts'
   ];
 BEGIN
   FOREACH tbl IN ARRAY momi_tables LOOP

@@ -151,7 +151,6 @@ const state = {
   marketCategory: 'All',
   profileTab: 'posts',
   ownerConsoleTab: 'starters',
-  dismissedAnnouncementId: localStorage.getItem('momi_dismissed_ann') || '',
   dismissedUpdateKey: localStorage.getItem('momi_dismissed_update') || '',
   availableUpdate: null,
   loadedBuildMeta: null,
@@ -1846,12 +1845,7 @@ function triggerAlert(text) {
 }
 
 function updateBadges() {
-  const cfg = state.monetizationConfig || DEFAULT_MONETIZATION_CONFIG;
-  const hasUnreadAnnouncement = Boolean(
-    (cfg.announcementTitle || cfg.announcementBody || cfg.releaseNotes) &&
-    state.dismissedAnnouncementId !== (cfg.announcementId || 'latest')
-  ) ? 1 : 0;
-  const unreadNotifs = state.notifications.filter((n) => n.isUnread).length + hasUnreadAnnouncement;
+  const unreadNotifs = state.notifications.filter((n) => n.isUnread).length;
   const unreadMsgs = state.threads.filter((t) => t.unreadUid === state.user?.uid && (t.unreadCount || 0) > 0).length;
   const liveCount = state.liveStreams.length;
 
@@ -1870,6 +1864,72 @@ function updateBadges() {
 }
 
 // Navigation
+const NAV_ANIMATION_ORDER = [
+  'home',
+  'explore',
+  'clips',
+  'create',
+  'live',
+  'marketplace',
+  'messages',
+  'notifications',
+  'communities',
+  'wallet',
+  'profile',
+  'admin'
+];
+const MOBILE_BOTTOM_NAV_ORDER = ['home', 'explore', 'create', 'clips', 'marketplace', 'profile'];
+let stageTransitionTimer = null;
+
+function clearMainStageTransition() {
+  if (stageTransitionTimer) {
+    clearTimeout(stageTransitionTimer);
+    stageTransitionTimer = null;
+  }
+  if (mainStage) {
+    mainStage.classList.remove('stage-enter-forward', 'stage-enter-backward');
+  }
+}
+
+function getNavTransitionDirection(fromNav, toNav) {
+  const isCompactMobile = typeof window !== 'undefined' && window.innerWidth <= 767;
+  const order = isCompactMobile
+    && MOBILE_BOTTOM_NAV_ORDER.includes(fromNav)
+    && MOBILE_BOTTOM_NAV_ORDER.includes(toNav)
+    ? MOBILE_BOTTOM_NAV_ORDER
+    : NAV_ANIMATION_ORDER;
+  const fromIdx = order.indexOf(fromNav);
+  const toIdx = order.indexOf(toNav);
+  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return 'forward';
+  return toIdx > fromIdx ? 'forward' : 'backward';
+}
+
+function triggerMainStageSlideIn(direction = 'forward') {
+  if (!mainStage) return;
+  clearMainStageTransition();
+  // Force reflow so rapid navigation switches reliably restart the CSS animation
+  void mainStage.offsetWidth;
+  const cls = direction === 'backward' ? 'stage-enter-backward' : 'stage-enter-forward';
+  mainStage.classList.add(cls);
+  stageTransitionTimer = setTimeout(() => {
+    clearMainStageTransition();
+  }, 300);
+}
+
+if (mainStage) {
+  mainStage.addEventListener('animationend', (e) => {
+    if (
+      e.target &&
+      e.target.parentElement === mainStage &&
+      (e.animationName === 'momiStageSlideInForward' ||
+        e.animationName === 'momiStageSlideInBackward' ||
+        e.animationName === 'momiStageFadeReduced')
+    ) {
+      clearMainStageTransition();
+    }
+  });
+}
+
 document.querySelectorAll('[data-nav]').forEach((btn) => {
   btn.addEventListener('click', () => {
     closeMobileDrawer();
@@ -1878,6 +1938,8 @@ document.querySelectorAll('[data-nav]').forEach((btn) => {
 });
 
 function navigateTo(target, opts = {}) {
+  const prevNav = state.nav;
+  const prevViewedProfileUid = state.viewedProfileUid;
   state.nav = target;
   if (target === 'profile' && !opts.keepViewedUid) {
     state.viewedProfileUid = state.user?.uid || null;
@@ -1886,6 +1948,10 @@ function navigateTo(target, opts = {}) {
     b.classList.toggle('active', b.dataset.nav === target);
   });
   renderMainStage();
+  const navChanged = prevNav !== target || (target === 'profile' && prevViewedProfileUid !== state.viewedProfileUid);
+  if (state.user && navChanged && !opts.skipAnimation) {
+    triggerMainStageSlideIn(getNavTransitionDirection(prevNav, target));
+  }
 }
 
 function updateAdminUiVisibility() {
@@ -2035,7 +2101,6 @@ function computeWebRenderSignature() {
     state.viewedProfileUid || '',
     state.syncError || '',
     state.isLoadingFeed ? 1 : 0,
-    state.monetizationConfig?.announcementId || '',
     state.monetizationConfig?.latestVersionName || '',
     state.liveStreams.length,
     state.likedIds.size,
@@ -2055,6 +2120,7 @@ function computeWebRenderSignature() {
 
 function renderMainStage() {
   if (!state.user) return;
+  clearMainStageTransition();
   lastRenderedSignature = computeWebRenderSignature();
   switch (state.nav) {
     case 'home': renderHome(); break;
@@ -2222,12 +2288,6 @@ function renderPostCardHtml(post) {
 
 function renderHome() {
   const posts = getFilteredHomePosts();
-  const cfg = state.monetizationConfig || DEFAULT_MONETIZATION_CONFIG;
-  const annId = cfg.announcementId || 'latest';
-  const showAnnouncement = Boolean(
-    (cfg.announcementTitle || cfg.announcementBody || cfg.releaseNotes) &&
-    state.dismissedAnnouncementId !== annId
-  );
 
   mainStage.innerHTML = `
     <div class="stage-column">
@@ -2259,20 +2319,6 @@ function renderHome() {
             </div>
           </div>
           <button type="button" class="btn-ghost btn-sm" id="dismissVersionUpdateBtn" data-update-key="${escapeHtml(state.availableUpdate.key)}">Later</button>
-        </div>
-      ` : ''}
-
-      ${showAnnouncement ? `
-        <div class="announcement-banner" role="region" aria-label="In-app announcement">
-          <div style="flex:1;min-width:200px;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span class="badge-pill">Momi v${escapeHtml(cfg.latestVersionName || APP_VERSION_NAME)}</span>
-              <strong>${escapeHtml(cfg.announcementTitle || 'Momi Update Notice')}</strong>
-            </div>
-            ${cfg.announcementBody ? `<div class="small" style="margin-top:6px;line-height:1.45;">${escapeHtml(cfg.announcementBody)}</div>` : ''}
-            ${cfg.releaseNotes ? `<div class="muted small" style="margin-top:4px;">What's new: ${escapeHtml(cfg.releaseNotes)}</div>` : ''}
-          </div>
-          <button type="button" class="btn-ghost btn-sm" id="dismissAnnouncementBtn" data-ann-id="${escapeHtml(annId)}">Dismiss</button>
         </div>
       ` : ''}
 
@@ -2330,13 +2376,6 @@ function renderHome() {
     state.dismissedUpdateKey = k;
     localStorage.setItem('momi_dismissed_update', k);
     state.availableUpdate = null;
-    renderHome();
-  });
-  document.getElementById('dismissAnnouncementBtn')?.addEventListener('click', (e) => {
-    const id = e.currentTarget.dataset.annId || 'latest';
-    state.dismissedAnnouncementId = id;
-    localStorage.setItem('momi_dismissed_ann', id);
-    updateBadges();
     renderHome();
   });
 
@@ -3468,33 +3507,17 @@ async function sendChatMessage(thread, { msgId = makeClientId('msg'), text, mess
 
 function renderNotifications() {
   const desktopPerm = 'Notification' in window ? Notification.permission : 'unsupported';
-  const cfg = state.monetizationConfig || DEFAULT_MONETIZATION_CONFIG;
-  const annId = cfg.announcementId || 'latest';
-  const hasAnnouncement = Boolean(cfg.announcementTitle || cfg.announcementBody || cfg.releaseNotes);
 
   mainStage.innerHTML = `
     <div class="stage-column">
       <div class="section-header">
-        <h2>Activity &amp; In-App Notices</h2>
+        <h2>Activity &amp; Notices</h2>
         <div class="chip-row">
           <button type="button" class="btn-outline btn-sm" id="testChimeBtn">Test Sound</button>
           ${desktopPerm === 'default' ? '<button type="button" class="btn-primary btn-sm" id="enableDesktopNotifsBtn">Enable Desktop Popups</button>' : ''}
           <button type="button" class="btn-ghost btn-sm" id="markAllReadBtn">Mark All Read</button>
         </div>
       </div>
-
-      ${hasAnnouncement ? `
-        <div class="announcement-banner" role="region" aria-label="Pinned Momi update announcement">
-          <div style="flex:1;min-width:200px;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span class="badge-pill">In-App Update &middot; v${escapeHtml(cfg.latestVersionName || APP_VERSION_NAME)}</span>
-              <strong>${escapeHtml(cfg.announcementTitle || 'Momi Update Notice')}</strong>
-            </div>
-            ${cfg.announcementBody ? `<div class="small" style="margin-top:6px;line-height:1.45;">${escapeHtml(cfg.announcementBody)}</div>` : ''}
-            ${cfg.releaseNotes ? `<div class="muted small" style="margin-top:4px;">Release notes: ${escapeHtml(cfg.releaseNotes)}</div>` : ''}
-          </div>
-        </div>
-      ` : ''}
 
       ${
         state.notifications.length === 0
@@ -3528,10 +3551,6 @@ function renderNotifications() {
     };
   }
   document.getElementById('markAllReadBtn').onclick = async () => {
-    if (hasAnnouncement) {
-      state.dismissedAnnouncementId = annId;
-      localStorage.setItem('momi_dismissed_ann', annId);
-    }
     await patchSupabaseRows(
       SUPABASE_WEB_CONFIG,
       'notifications',
@@ -3839,7 +3858,7 @@ function renderProfile() {
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
             <div>
               <strong>Owner Admin Account (${escapeHtml(ADMIN_OWNER_EMAIL)})</strong>
-              <div class="muted small">Authorize Showcase Starters, publish posts/videos as starters, add likes/views, send In-App Announcements, and manage Monetization.</div>
+              <div class="muted small">Authorize Showcase Starters, publish posts/videos as starters, add likes/views, and manage Monetization.</div>
             </div>
             <button type="button" class="owner-pill-btn" id="openFullOwnerConsoleBtn">&#9881; Open Owner Console</button>
           </div>
@@ -5619,7 +5638,6 @@ async function saveAdMonetizationConfigFromForm() {
       admob_banner_unit_id: document.getElementById('cfgAdmobBanner').value.trim().slice(0, 120),
       admob_mrec_unit_id: document.getElementById('cfgAdmobMrec').value.trim().slice(0, 120),
       admob_interstitial_unit_id: document.getElementById('cfgAdmobInterstitial').value.trim().slice(0, 120),
-      start_io_enabled: Boolean(document.getElementById('cfgStartIoEnabled').checked),
       partner_promo_title: (document.getElementById('cfgPromoTitle').value.trim() || DEFAULT_MONETIZATION_CONFIG.partnerPromoTitle).slice(0, 80),
       partner_promo_subtitle: (document.getElementById('cfgPromoSubtitle').value.trim() || DEFAULT_MONETIZATION_CONFIG.partnerPromoSubtitle).slice(0, 180),
       partner_promo_cta: (document.getElementById('cfgPromoCta').value.trim() || DEFAULT_MONETIZATION_CONFIG.partnerPromoCta).slice(0, 40),
@@ -5632,7 +5650,7 @@ async function saveAdMonetizationConfigFromForm() {
     };
     await upsertSupabaseTable(SUPABASE_WEB_CONFIG, 'app_config', [row], '', globalThis.fetch, 'id');
     await refreshAllFromSupabase({ showErrors: false });
-    showToast('Live AdMob & Start.io config saved across Android & Web!');
+    showToast('Live AdMob config saved across Android & Web!');
   } catch (err) {
     showToast(err?.message || 'Failed saving monetization config');
   } finally {
@@ -6127,7 +6145,7 @@ function renderAdminConsole() {
       <div class="stage-column">
         <div class="card-panel" style="text-align:center;padding:36px;">
           <h2 style="margin:0 0 8px;">Owner Console Restricted</h2>
-          <p class="muted" style="margin:0 0 16px;">Sign in with the owner account (${escapeHtml(ADMIN_OWNER_EMAIL)}) to manage Showcase Starters, In-App Announcements, and Monetization.</p>
+          <p class="muted" style="margin:0 0 16px;">Sign in with the owner account (${escapeHtml(ADMIN_OWNER_EMAIL)}) to manage Showcase Starters and Monetization.</p>
           <button type="button" class="btn-primary" id="adminBackHomeBtn">Return Home</button>
         </div>
       </div>
@@ -6167,7 +6185,6 @@ function renderAdminConsole() {
           </div>
           <div class="chip-row">
             <button type="button" class="chip ${state.ownerConsoleTab === 'starters' ? 'active' : ''}" data-admin-tab="starters">Showcase Starters (${starters.filter((s) => s.isAuthorized).length}/${starters.length})</button>
-            <button type="button" class="chip ${state.ownerConsoleTab === 'announcements' ? 'active' : ''}" data-admin-tab="announcements">In-App Updates</button>
             <button type="button" class="chip ${state.ownerConsoleTab === 'monetizers' ? 'active' : ''}" data-admin-tab="monetizers">Monetizers</button>
             <button type="button" class="chip ${state.ownerConsoleTab === 'grants' ? 'active' : ''}" data-admin-tab="grants">Grants (${consentingCreators.length})</button>
             <button type="button" class="chip ${state.ownerConsoleTab === 'recommend' ? 'active' : ''}" data-admin-tab="recommend">Recommend Posts</button>
@@ -6249,39 +6266,10 @@ function renderAdminConsole() {
           </div>
         ` : ''}
 
-        ${state.ownerConsoleTab === 'announcements' ? `
-          <form id="ownerAnnouncementForm" style="display:grid;gap:12px;">
-            <p class="muted small" style="margin:0;">Publish an In-App Announcement &amp; Release Notes banner to all Android and Web users instantly — no APK redownload needed.</p>
-            <div class="owner-form-grid">
-              <div>
-                <label class="small muted">Latest Version Label</label>
-                <input id="annVersionInput" class="input" value="${escapeHtml(cfg.latestVersionName || APP_VERSION_NAME)}" placeholder="${escapeHtml(APP_VERSION_NAME)}" />
-              </div>
-              <div>
-                <label class="small muted">Announcement Title *</label>
-                <input id="annTitleInput" class="input" value="${escapeHtml(cfg.announcementTitle || '')}" placeholder="e.g. Pages, Groups & Smooth Live Rooms are live!" required />
-              </div>
-            </div>
-            <div>
-              <label class="small muted">Announcement Body</label>
-              <textarea id="annBodyInput" class="textarea" rows="3" placeholder="Tell creators what changed...">${escapeHtml(cfg.announcementBody || '')}</textarea>
-            </div>
-            <div>
-              <label class="small muted">Release Notes Summary</label>
-              <input id="annNotesInput" class="input" value="${escapeHtml(cfg.releaseNotes || '')}" placeholder="e.g. Pages & Groups, 2-color metallic icon, smooth feed sync" />
-            </div>
-            <div class="chip-row">
-              <button type="submit" class="btn-primary" ${state.adminBusy ? 'disabled' : ''}>Publish In-App Announcement</button>
-              <button type="button" class="btn-outline btn-sm" id="clearAnnouncementBtn">Clear Active Banner</button>
-            </div>
-          </form>
-        ` : ''}
-
         ${state.ownerConsoleTab === 'monetizers' ? `
           <form id="ownerMonetizationForm" style="display:grid;gap:12px;">
             <div class="owner-form-grid">
               <label class="consent-row"><span>Enable AdMob (Android)</span><input id="cfgAdmobEnabled" type="checkbox" ${cfg.admobEnabled ? 'checked' : ''} /></label>
-              <label class="consent-row"><span>Enable Start.io (Android)</span><input id="cfgStartIoEnabled" type="checkbox" ${cfg.startIoEnabled ? 'checked' : ''} /></label>
             </div>
             <div class="owner-form-grid">
               <div>
@@ -6458,13 +6446,6 @@ function renderAdminConsole() {
   document.getElementById('showcaseBurstBtn')?.addEventListener('click', () => publishShowcaseBurst(state.user.uid));
   document.getElementById('showcaseEngageBtn')?.addEventListener('click', () => engagePostsWithShowcase(state.user.uid));
   document.getElementById('showcaseRemoveBtn')?.addEventListener('click', () => removeAllShowcaseContent());
-  document.getElementById('ownerAnnouncementForm')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    await saveInAppAnnouncementFromForm();
-  });
-  document.getElementById('clearAnnouncementBtn')?.addEventListener('click', async () => {
-    await saveInAppAnnouncementFromForm({ clear: true });
-  });
   const monForm = document.getElementById('ownerMonetizationForm');
   if (monForm) {
     monForm.onsubmit = async (e) => {
@@ -7017,40 +6998,6 @@ function openBoostWithStarterModal() {
     await refreshAllFromSupabase({ showErrors: false });
     showToast(`Added +${addLikes} likes and +${addViews} views!`);
   };
-}
-
-async function saveInAppAnnouncementFromForm({ clear = false } = {}) {
-  if (!isOwnerAdmin() || state.adminBusy) return;
-  state.adminBusy = true;
-  renderAdminConsole();
-  try {
-    const cfg = state.monetizationConfig || DEFAULT_MONETIZATION_CONFIG;
-    const row = {
-      id: 'monetization',
-      admob_enabled: Boolean(cfg.admobEnabled),
-      admob_banner_unit_id: cfg.admobBannerUnitId || '',
-      admob_mrec_unit_id: cfg.admobMrecUnitId || '',
-      admob_interstitial_unit_id: cfg.admobInterstitialUnitId || '',
-      start_io_enabled: Boolean(cfg.startIoEnabled),
-      partner_promo_title: cfg.partnerPromoTitle || DEFAULT_MONETIZATION_CONFIG.partnerPromoTitle,
-      partner_promo_subtitle: cfg.partnerPromoSubtitle || DEFAULT_MONETIZATION_CONFIG.partnerPromoSubtitle,
-      partner_promo_cta: cfg.partnerPromoCta || DEFAULT_MONETIZATION_CONFIG.partnerPromoCta,
-      announcement_id: clear ? '' : `ann_${Date.now()}`,
-      announcement_title: clear ? '' : document.getElementById('annTitleInput').value.trim().slice(0, 120),
-      announcement_body: clear ? '' : document.getElementById('annBodyInput').value.trim().slice(0, 500),
-      latest_version_name: document.getElementById('annVersionInput')?.value.trim().slice(0, 32) || APP_VERSION_NAME,
-      release_notes: clear ? '' : document.getElementById('annNotesInput').value.trim().slice(0, 400),
-      updated_by_email: ADMIN_OWNER_EMAIL
-    };
-    await upsertSupabaseTable(SUPABASE_WEB_CONFIG, 'app_config', [row], '', globalThis.fetch, 'id');
-    await refreshAllFromSupabase({ showErrors: false });
-    showToast(clear ? 'Cleared In-App Announcement banner' : 'Published In-App Announcement to Web & Android!');
-  } catch (err) {
-    showToast(err?.message || 'Could not save announcement');
-  } finally {
-    state.adminBusy = false;
-    renderAdminConsole();
-  }
 }
 
 // ---------------------------------------------------------------------------

@@ -100,7 +100,6 @@ jobs:
 
       - name: Build Release APK
         env:
-          STARTIO_APP_ID: ${{ secrets.STARTIO_APP_ID }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

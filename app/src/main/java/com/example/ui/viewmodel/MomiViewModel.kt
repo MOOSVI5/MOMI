@@ -212,8 +212,6 @@ class MomiViewModel(
     private val supaGroups = MutableStateFlow<List<MomiGroup>>(emptyList())
     private val supaGroupJoinedIds = MutableStateFlow<Set<String>>(emptySet())
     private val supaShowcaseAccounts = MutableStateFlow<List<ShowcaseAccount>>(emptyList())
-    private val _dismissedAnnouncementId = MutableStateFlow<String?>(null)
-    val dismissedAnnouncementId: StateFlow<String?> = _dismissedAnnouncementId.asStateFlow()
 
     private val _supabaseStatus = MutableStateFlow<String?>(
         if (supabaseClient.isConfigured()) {
@@ -1103,43 +1101,14 @@ class MomiViewModel(
 
     val notifications: StateFlow<List<NotificationItem>> = combine(
         supaNotifications,
-        followingUids,
-        supaMonetizationConfig,
-        cachedMonetizationConfig
-    ) { items, following, supaCfg, cachedCfg ->
-        val baseItems = items.distinctBy { it.id }.map { item ->
+        followingUids
+    ) { items, following ->
+        items.distinctBy { it.id }.map { item ->
             if (item.isFollowAction && item.actorUid.isNotBlank()) {
                 item.copy(isFollowingBack = following.contains(item.actorUid))
             } else {
                 item
             }
-        }
-        val cfg = supaCfg ?: cachedCfg
-        val annTitle = cfg.announcementTitle.trim()
-        val annBody = cfg.announcementBody.trim()
-        val annId = cfg.announcementId.ifBlank { "ann_${annTitle.hashCode()}" }
-        if ((annTitle.isNotBlank() || annBody.isNotBlank()) && baseItems.none { it.id == annId }) {
-            val annItem = NotificationItem(
-                id = annId,
-                userId = currentUserId,
-                actorUid = "momi_official",
-                actorUsername = "momi",
-                actorAvatarKey = "avatar_aria",
-                message = buildString {
-                    if (annTitle.isNotBlank()) append(annTitle)
-                    if (annTitle.isNotBlank() && annBody.isNotBlank()) append(" — ")
-                    if (annBody.isNotBlank()) append(annBody)
-                    if (cfg.latestVersionName.isNotBlank()) append(" (v${cfg.latestVersionName})")
-                },
-                timeLabel = "Pinned",
-                section = "Updates & Announcements",
-                isFollowAction = false,
-                isUnread = _dismissedAnnouncementId.value != annId,
-                createdAt = Timestamp.now()
-            )
-            (listOf(annItem) + baseItems).distinctBy { it.id }
-        } else {
-            baseItems
         }
     }
         .catch { error ->
@@ -4062,47 +4031,6 @@ class MomiViewModel(
             wallet = wallet.value ?: cachedWallet.value,
             monetizationConfig = monetizationConfig.value
         )
-
-    fun dismissInAppAnnouncement(announcementId: String) {
-        _dismissedAnnouncementId.value = announcementId
-    }
-
-    fun publishInAppAnnouncement(
-        title: String,
-        body: String,
-        latestVersionName: String,
-        releaseNotes: String,
-        onComplete: (Boolean) -> Unit = {}
-    ) {
-        if (!isOwnerAccount || !isAdminModeActive.value) {
-            _errorMessage.value = "Switch to Admin View to publish announcements."
-            onComplete(false)
-            return
-        }
-        val cleanTitle = title.trim().take(120)
-        val cleanBody = body.trim().take(500)
-        if (cleanTitle.isBlank() && cleanBody.isBlank()) {
-            _errorMessage.value = "Enter an announcement title or message."
-            onComplete(false)
-            return
-        }
-        val annId = "ann_${System.currentTimeMillis()}"
-        val updatedCfg = monetizationConfig.value.copy(
-            announcementId = annId,
-            announcementTitle = cleanTitle,
-            announcementBody = cleanBody,
-            latestVersionName = latestVersionName.trim().ifBlank { BuildConfig.VERSION_NAME }.take(24),
-            releaseNotes = releaseNotes.trim().take(400),
-            updatedByEmail = initialEmail ?: "syali6511@gmail.com",
-            updatedAt = Timestamp.now()
-        )
-        saveAdMonetizationConfig(updatedCfg) { ok ->
-            if (ok) {
-                _statusNotice.value = "In-app announcement & release notice broadcast to Android + Web!"
-            }
-            onComplete(ok)
-        }
-    }
 
     fun mergeLegacyProfileIntoMine(
         sourceProfile: UserProfile,

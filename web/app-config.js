@@ -409,7 +409,6 @@ export const DEFAULT_MONETIZATION_CONFIG = {
   admobBannerUnitId: '',
   admobMrecUnitId: '',
   admobInterstitialUnitId: '',
-  startIoEnabled: true,
   partnerPromoTitle: 'Featured Creator Deals & Partner Showcase',
   partnerPromoSubtitle: 'Explore verified creator collections, partner offers & exclusive community perks.',
   partnerPromoCta: 'Explore Partner',

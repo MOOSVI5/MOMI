@@ -202,7 +202,6 @@ fun ProfileScreen(
     onDeleteShowcasePost: (String) -> Unit = {},
     onDeleteShowcaseStory: (String, (Boolean) -> Unit) -> Unit = { _, cb -> cb(false) },
     onBoostPostWithShowcase: (Post, ShowcaseAccount, Long, Long, String, (Boolean) -> Unit) -> Unit = { _, _, _, _, _, cb -> cb(false) },
-    onPublishInAppAnnouncement: (String, String, String, String, (Boolean) -> Unit) -> Unit = { _, _, _, _, cb -> cb(false) },
     onMergeLegacyProfile: (UserProfile, (Boolean, String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
     monetizationConfig: AdMonetizationConfig = AdMonetizationConfig(),
     isSavingMonetization: Boolean = false,
@@ -232,7 +231,6 @@ fun ProfileScreen(
     var showPlayReadinessSheet by remember { mutableStateOf(false) }
     var showOwnerGrantsSheet by remember { mutableStateOf(false) }
     var showShowcaseManagerSheet by remember { mutableStateOf(false) }
-    var showAnnouncementSheet by remember { mutableStateOf(false) }
     var showMergeLegacySheet by remember { mutableStateOf(false) }
     var followSheetTab by remember { mutableStateOf<Int?>(null) }
 
@@ -800,29 +798,6 @@ fun ProfileScreen(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    OutlinedButton(
-                        onClick = {
-                            showSettingsSheet = false
-                            showAnnouncementSheet = true
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("admin_announcement_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Campaign,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "In-App Announcement & Update Notice",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                 }
 
                 if (canAccessSafetyQueue) {
@@ -1017,19 +992,6 @@ fun ProfileScreen(
             onDeleteStory = onDeleteShowcaseStory,
             onBoostPostMetrics = onBoostPostWithShowcase,
             onDismiss = { showShowcaseManagerSheet = false }
-        )
-    }
-
-    if (showAnnouncementSheet && isOwnerAccount && isAdminViewActive) {
-        InAppAnnouncementSheet(
-            currentConfig = monetizationConfig,
-            isSaving = isSavingMonetization,
-            onPublish = { title, body, ver, notes ->
-                onPublishInAppAnnouncement(title, body, ver, notes) { ok ->
-                    if (ok) showAnnouncementSheet = false
-                }
-            },
-            onDismiss = { showAnnouncementSheet = false }
         )
     }
 
@@ -1691,47 +1653,6 @@ fun ProfileScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "$showcasePostsCount posts · $showcaseStoriesCount stories",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.surface)
-                                        .clickable { showAnnouncementSheet = true }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                                        .testTag("profile_in_app_announcement_chip"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Campaign,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Broadcast In-App Update & Notice",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "v${monetizationConfig.latestVersionName.ifBlank { BuildConfig.VERSION_NAME }}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.SemiBold,
@@ -3155,90 +3076,6 @@ private fun ShowcaseAccountsManagerSheet(
                     }
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun InAppAnnouncementSheet(
-    currentConfig: AdMonetizationConfig,
-    isSaving: Boolean,
-    onPublish: (title: String, body: String, latestVersionName: String, releaseNotes: String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var title by remember(currentConfig) { mutableStateOf(currentConfig.announcementTitle) }
-    var body by remember(currentConfig) { mutableStateOf(currentConfig.announcementBody) }
-    var latestVersion by remember(currentConfig) { mutableStateOf(currentConfig.latestVersionName.ifBlank { BuildConfig.VERSION_NAME.ifBlank { "2.3" } }) }
-    var releaseNotes by remember(currentConfig) { mutableStateOf(currentConfig.releaseNotes) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "In-App Announcement & Update Notice",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Text(
-                text = "Broadcast release notes and announcements inside Android & Web notifications + Home banner without asking members to redownload an APK.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Announcement Title") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().testTag("announcement_title_input")
-            )
-            OutlinedTextField(
-                value = body,
-                onValueChange = { body = it },
-                label = { Text("Announcement Message") },
-                minLines = 2,
-                maxLines = 4,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().testTag("announcement_body_input")
-            )
-            OutlinedTextField(
-                value = latestVersion,
-                onValueChange = { latestVersion = it },
-                label = { Text("Release Label (e.g. 2.3)") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = releaseNotes,
-                onValueChange = { releaseNotes = it },
-                label = { Text("What's New / Release Notes") },
-                minLines = 2,
-                maxLines = 3,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Button(
-                enabled = !isSaving,
-                onClick = { onPublish(title, body, latestVersion, releaseNotes) },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("publish_announcement_button")
-            ) {
-                Text(if (isSaving) "Publishing..." else "Broadcast Inside App", fontWeight = FontWeight.Bold)
-            }
-            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }

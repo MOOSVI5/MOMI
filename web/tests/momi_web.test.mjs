@@ -253,9 +253,9 @@ test('starter showcase personas, OTP auth, AI assistant, engagers modal, and Sup
   assert.ok(swJs.includes('momi-web-v9'));
 });
 
-test('boost sorting, monetization defaults, and web perks stay clean without Monetag/Gamezop', () => {
+test('boost sorting, monetization defaults, and web perks stay clean without Monetag/Gamezop/Start.io', () => {
   assert.equal(DEFAULT_MONETIZATION_CONFIG.admobEnabled, true);
-  assert.equal(DEFAULT_MONETIZATION_CONFIG.startIoEnabled, true);
+  assert.equal('startIoEnabled' in DEFAULT_MONETIZATION_CONFIG, false);
   assert.equal(DEFAULT_MONETIZATION_CONFIG.latestVersionName, '2.3');
   assert.equal('monetagEnabled' in DEFAULT_MONETIZATION_CONFIG, false);
   assert.equal('gamezopEnabled' in DEFAULT_MONETIZATION_CONFIG, false);
@@ -915,3 +915,26 @@ test('6MB TUS threshold with chunk retry, JWT feed headers, failedTables trackin
     globalThis.localStorage = prevStorage;
   }
 });
+
+test('main-stage navigation triggers subtle desktop & mobile slide-in animations with reduced-motion fallback', () => {
+  const css = fs.readFileSync(path.join(REPO_ROOT, 'web', 'styles.css'), 'utf8');
+  const appJs = fs.readFileSync(path.join(REPO_ROOT, 'web', 'app.js'), 'utf8');
+
+  assert.ok(css.includes('--stage-slide-distance: 16px;'), 'Expected desktop slide distance on .main-stage');
+  assert.ok(css.includes('--stage-slide-distance: 12px;'), 'Expected mobile slide distance on .main-stage');
+  assert.ok(css.includes('overflow-x: clip;'), 'Expected horizontal clip on .main-stage to prevent scrollbar flash');
+  assert.ok(css.includes('.main-stage.stage-enter-forward > .stage-column'), 'Expected forward slide-in selector');
+  assert.ok(css.includes('.main-stage.stage-enter-backward > .stage-column'), 'Expected backward slide-in selector');
+  assert.ok(css.includes('@keyframes momiStageSlideInForward'), 'Expected forward slide-in keyframes');
+  assert.ok(css.includes('@keyframes momiStageSlideInBackward'), 'Expected backward slide-in keyframes');
+  assert.ok(css.includes('@keyframes momiStageFadeReduced'), 'Expected reduced-motion fade keyframes');
+
+  assert.ok(appJs.includes('NAV_ANIMATION_ORDER'), 'Expected desktop nav order for directional slide-in');
+  assert.ok(appJs.includes('MOBILE_BOTTOM_NAV_ORDER'), 'Expected mobile bottom nav order for directional slide-in');
+  assert.ok(appJs.includes('function triggerMainStageSlideIn'), 'Expected triggerMainStageSlideIn helper');
+  assert.ok(appJs.includes('function clearMainStageTransition'), 'Expected clearMainStageTransition helper');
+  assert.ok(appJs.includes('triggerMainStageSlideIn(getNavTransitionDirection(prevNav, target))'), 'Expected navigateTo to trigger directional slide-in');
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'supabase', 'game_rooms.sql')), false, 'Expected supabase/game_rooms.sql to be removed');
+  assert.equal(css.includes('arcade-partner-card'), false, 'Expected arcade CSS classes to be removed');
+});
+
