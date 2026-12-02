@@ -270,7 +270,13 @@ private fun AppNavigation(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val credentialManager = remember(context) { runCatching { CredentialManager.create(context) }.getOrNull() }
+    val credentialManager = remember(context) {
+        try {
+            CredentialManager.create(context)
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     LaunchedEffect(context) {
         MomiSupabaseClient.sessionPersister = { updated ->

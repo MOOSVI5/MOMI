@@ -88,27 +88,32 @@ fun attemptAutoSignIn(
     val supabaseClient = MomiSupabaseClient()
 
     suspend fun tryGoogleId(filterAuthorizedOnly: Boolean): Boolean {
-        val option = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(filterAuthorizedOnly)
-            .setServerClientId(clientId)
-            .setAutoSelectEnabled(true)
-            .build()
-        val req = GetCredentialRequest.Builder()
-            .addCredentialOption(option)
-            .build()
-        val result = credentialManager.getCredential(activityContext, req)
-        val credential = result.credential
-        if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-            val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
-            val sess = supabaseClient.signInWithGoogleIdToken(
-                idToken = googleCred.idToken,
-                displayNameHint = googleCred.displayName,
-                avatarUrlHint = googleCred.profilePictureUri?.toString()
-            ).getOrThrow()
-            persistSession(context, sess)
-            return true
+        return try {
+            val option = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(filterAuthorizedOnly)
+                .setServerClientId(clientId)
+                .setAutoSelectEnabled(true)
+                .build()
+            val req = GetCredentialRequest.Builder()
+                .addCredentialOption(option)
+                .build()
+            val result = credentialManager.getCredential(activityContext, req)
+            val credential = result.credential
+            if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
+                val sess = supabaseClient.signInWithGoogleIdToken(
+                    idToken = googleCred.idToken,
+                    displayNameHint = googleCred.displayName,
+                    avatarUrlHint = googleCred.profilePictureUri?.toString()
+                ).getOrThrow()
+                persistSession(context, sess)
+                true
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
         }
-        return false
     }
 
     scope.launch {
@@ -117,10 +122,7 @@ fun attemptAutoSignIn(
                 onAuthSuccess()
                 return@launch
             }
-        } catch (_: GetCredentialCancellationException) {
-            onUnauthenticated()
-            return@launch
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             // Fall through to unfiltered Credential Manager auto-select retry
         }
 
@@ -130,7 +132,7 @@ fun attemptAutoSignIn(
             } else {
                 onUnauthenticated()
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             onUnauthenticated()
         }
     }
@@ -150,15 +152,25 @@ fun onGoogleSignInClicked(
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    } catch (_: Throwable) {
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
         return
     }
 
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
+    val signInOption = try {
+        GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    } catch (e: Throwable) {
+        onAuthError("Google Sign-In option unavailable: ${e.message}")
+        return
+    }
+    val request = try {
+        GetCredentialRequest.Builder()
+            .addCredentialOption(signInOption)
+            .build()
+    } catch (e: Throwable) {
+        onAuthError("Google Sign-In request failed: ${e.message}")
+        return
+    }
 
     scope.launch {
         try {
@@ -183,7 +195,7 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(TAG, "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
         }
