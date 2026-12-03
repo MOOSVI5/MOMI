@@ -117,6 +117,8 @@ import com.example.ui.components.EditProfileDialog
 import com.example.ui.components.FollowListBottomSheet
 import com.example.ui.components.LumaAvatar
 import com.example.ui.components.PostMediaImage
+import com.example.ui.components.ProminentThemeModeSelector
+import com.example.ui.components.ProminentThemeTogglePill
 import com.example.ui.components.VideoNormalizationInfoTooltip
 import com.example.ui.theme.AppColorScheme
 import com.example.ui.theme.ThemePreference
@@ -427,48 +429,11 @@ fun ProfileScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    listOf(
-                        Triple(ThemePreference.SYSTEM, "System", Icons.Outlined.PhoneAndroid),
-                        Triple(ThemePreference.LIGHT, "Light", Icons.Outlined.LightMode),
-                        Triple(ThemePreference.DARK, "Dark", Icons.Outlined.DarkMode)
-                    ).forEach { (pref, label, icon) ->
-                        val active = themePreference == pref
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (active) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant
-                                )
-                                .border(
-                                    width = if (active) 1.5.dp else 0.dp,
-                                    color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .clickable { onThemeChange(pref) }
-                                .padding(vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+                ProminentThemeModeSelector(
+                    themePreference = themePreference,
+                    onThemeChange = onThemeChange,
+                    modifier = Modifier.testTag("settings_theme_mode_selector")
+                )
 
                 Text(
                     text = "Color scheme",
@@ -1136,12 +1101,20 @@ fun ProfileScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = profile?.username ?: "momi.creator",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 if (profile?.isVerified == true) {
                     Spacer(modifier = Modifier.width(6.dp))
@@ -1154,7 +1127,15 @@ fun ProfileScreen(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                ProminentThemeTogglePill(
+                    themePreference = themePreference,
+                    onThemeChange = onThemeChange,
+                    testTagName = "profile_theme_toggle_pill"
+                )
                 IconButton(
                     onClick = onOpenAiAssistant,
                     modifier = Modifier
@@ -1165,16 +1146,6 @@ fun ProfileScreen(
                         imageVector = Icons.Filled.AutoAwesome,
                         contentDescription = "Ask Momi AI Assistant",
                         tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-                IconButton(
-                    onClick = { showSettingsSheet = true },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Palette,
-                        contentDescription = "Color scheme and theme",
-                        tint = MaterialTheme.colorScheme.onBackground
                     )
                 }
                 IconButton(

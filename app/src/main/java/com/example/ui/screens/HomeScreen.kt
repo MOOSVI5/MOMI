@@ -73,7 +73,9 @@ import kotlinx.coroutines.delay
 import com.example.ui.components.LumaAvatar
 import com.example.ui.components.MomiInlineFeedAdCard
 import com.example.ui.components.PostCard
+import com.example.ui.components.ProminentThemeModeSelector
 import com.example.ui.theme.LumaScriptFamily
+import com.example.ui.theme.ThemePreference
 
 @Composable
 fun HomeScreen(
@@ -123,6 +125,8 @@ fun HomeScreen(
     onDeleteComment: (Post, Comment) -> Unit = { _, _ -> },
     onToggleCommentLike: (Post, Comment) -> Unit = { _, _ -> },
     onExpandComments: (Post) -> Unit = {},
+    themePreference: ThemePreference = ThemePreference.SYSTEM,
+    onThemeChange: (ThemePreference) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var feedFilter by remember { mutableStateOf("For You") }
@@ -420,6 +424,21 @@ fun HomeScreen(
                 .align(Alignment.CenterHorizontally),
             contentPadding = PaddingValues(bottom = 16.dp)
         ) {
+            item(key = "home_theme_switcher_bar") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .testTag("home_theme_switcher_bar")
+                ) {
+                    ProminentThemeModeSelector(
+                        themePreference = themePreference,
+                        onThemeChange = onThemeChange,
+                        compact = true
+                    )
+                }
+            }
+
             // Stories Tray
             item(key = "stories_tray") {
                 LazyRow(

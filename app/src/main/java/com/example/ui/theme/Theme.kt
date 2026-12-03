@@ -1,6 +1,11 @@
 package com.example.ui.theme
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -8,8 +13,12 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 enum class ThemePreference {
     SYSTEM, LIGHT, DARK
@@ -447,25 +456,104 @@ private fun resolveColorScheme(
     AppColorScheme.GOLD_EMERALD -> if (darkTheme) GoldEmeraldDarkColorScheme else GoldEmeraldLightColorScheme
 }
 
+fun resolveThemeIsDark(
+    themePreference: ThemePreference,
+    systemInDarkTheme: Boolean
+): Boolean = when (themePreference) {
+    ThemePreference.SYSTEM -> systemInDarkTheme
+    ThemePreference.LIGHT -> false
+    ThemePreference.DARK -> true
+}
+
+fun nextQuickThemePreference(
+    currentPreference: ThemePreference,
+    systemInDarkTheme: Boolean
+): ThemePreference {
+    val currentlyDark = resolveThemeIsDark(currentPreference, systemInDarkTheme)
+    return if (currentlyDark) ThemePreference.LIGHT else ThemePreference.DARK
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+@Composable
+private fun rememberAnimatedColorScheme(target: ColorScheme): ColorScheme {
+    val spec = tween<Color>(durationMillis = 280, easing = FastOutSlowInEasing)
+    val primary by animateColorAsState(target.primary, spec, label = "theme_primary")
+    val onPrimary by animateColorAsState(target.onPrimary, spec, label = "theme_onPrimary")
+    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "theme_primaryContainer")
+    val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, spec, label = "theme_onPrimaryContainer")
+    val secondary by animateColorAsState(target.secondary, spec, label = "theme_secondary")
+    val onSecondary by animateColorAsState(target.onSecondary, spec, label = "theme_onSecondary")
+    val secondaryContainer by animateColorAsState(target.secondaryContainer, spec, label = "theme_secondaryContainer")
+    val onSecondaryContainer by animateColorAsState(target.onSecondaryContainer, spec, label = "theme_onSecondaryContainer")
+    val tertiary by animateColorAsState(target.tertiary, spec, label = "theme_tertiary")
+    val onTertiary by animateColorAsState(target.onTertiary, spec, label = "theme_onTertiary")
+    val background by animateColorAsState(target.background, spec, label = "theme_background")
+    val onBackground by animateColorAsState(target.onBackground, spec, label = "theme_onBackground")
+    val surface by animateColorAsState(target.surface, spec, label = "theme_surface")
+    val onSurface by animateColorAsState(target.onSurface, spec, label = "theme_onSurface")
+    val surfaceVariant by animateColorAsState(target.surfaceVariant, spec, label = "theme_surfaceVariant")
+    val onSurfaceVariant by animateColorAsState(target.onSurfaceVariant, spec, label = "theme_onSurfaceVariant")
+    val outline by animateColorAsState(target.outline, spec, label = "theme_outline")
+    val outlineVariant by animateColorAsState(target.outlineVariant, spec, label = "theme_outlineVariant")
+    val error by animateColorAsState(target.error, spec, label = "theme_error")
+    val onError by animateColorAsState(target.onError, spec, label = "theme_onError")
+
+    return target.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = secondary,
+        onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = tertiary,
+        onTertiary = onTertiary,
+        background = background,
+        onBackground = onBackground,
+        surface = surface,
+        onSurface = onSurface,
+        surfaceVariant = surfaceVariant,
+        onSurfaceVariant = onSurfaceVariant,
+        outline = outline,
+        outlineVariant = outlineVariant,
+        error = error,
+        onError = onError
+    )
+}
+
 @Composable
 fun LumaTheme(
     themePreference: ThemePreference = ThemePreference.SYSTEM,
     appColorScheme: AppColorScheme = AppColorScheme.EMERALD_MAROON,
     content: @Composable () -> Unit,
 ) {
-    val darkTheme = when (themePreference) {
-        ThemePreference.SYSTEM -> isSystemInDarkTheme()
-        ThemePreference.LIGHT -> false
-        ThemePreference.DARK -> true
-    }
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = resolveThemeIsDark(themePreference, systemDark)
+    val animatedColorScheme = rememberAnimatedColorScheme(
+        resolveColorScheme(appColorScheme, darkTheme)
+    )
 
-    val colorScheme = resolveColorScheme(appColorScheme, darkTheme)
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !darkTheme
+            insetsController.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
 
     CompositionLocalProvider(
         LocalMomiBrandGradient provides appColorScheme.gradientColors
     ) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = animatedColorScheme,
             typography = LumaTypography,
             content = content
         )

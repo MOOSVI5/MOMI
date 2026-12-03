@@ -1173,6 +1173,11 @@ class MomiViewModel(
         .map { it ?: cachedMonetizationConfig.value }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), AdMonetizationConfig())
 
+    private val _appearanceLoaded = MutableStateFlow(false)
+    val appearanceLoaded: StateFlow<Boolean> = _appearanceLoaded.asStateFlow()
+
+    @Volatile private var hasExplicitThemeChange: Boolean = false
+
     private val _themePreference = MutableStateFlow(ThemePreference.SYSTEM)
     val themePreference: StateFlow<ThemePreference> = _themePreference.asStateFlow()
 
@@ -1630,7 +1635,10 @@ class MomiViewModel(
         val shouldRestoreCaches = !hasRestoredLocalCaches
         hasRestoredLocalCaches = true
         viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
-            _themePreference.value = AppearancePrefs.loadThemePreference(appCtx)
+            val loadedTheme = AppearancePrefs.loadThemePreference(appCtx)
+            if (!hasExplicitThemeChange) {
+                _themePreference.value = loadedTheme
+            }
             _colorScheme.value = AppearancePrefs.loadColorScheme(appCtx)
             val savedGeminiKey = AppearancePrefs.loadUserGeminiApiKey(appCtx)
             _userGeminiApiKey.value = savedGeminiKey
@@ -1639,6 +1647,7 @@ class MomiViewModel(
                 _adminViewEnabled.value = AppearancePrefs.loadAdminViewMode(appCtx)
             }
             avatarExplicitlyRemoved = AppearancePrefs.isAvatarExplicitlyRemoved(appCtx, currentUserId)
+            _appearanceLoaded.value = true
             if (shouldRestoreCaches) {
                 restoreLocalCaches(appCtx)
             }
@@ -1653,6 +1662,8 @@ class MomiViewModel(
 
     fun setThemePreference(context: android.content.Context, preference: ThemePreference) {
         val appCtx = context.applicationContext
+        hasExplicitThemeChange = true
+        _appearanceLoaded.value = true
         _themePreference.value = preference
         viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
             AppearancePrefs.saveThemePreference(appCtx, preference)

@@ -938,3 +938,26 @@ test('main-stage navigation triggers subtle desktop & mobile slide-in animations
   assert.equal(css.includes('arcade-partner-card'), false, 'Expected arcade CSS classes to be removed');
 });
 
+test('prominent theme switcher controls persist across sessions and animate transitions smoothly', () => {
+  const indexHtml = fs.readFileSync(path.join(REPO_ROOT, 'web', 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(REPO_ROOT, 'web', 'styles.css'), 'utf8');
+  const appJs = fs.readFileSync(path.join(REPO_ROOT, 'web', 'app.js'), 'utf8');
+
+  assert.ok(indexHtml.includes('class="theme-segmented-control auth-theme-switcher"'), 'Expected segmented theme switcher on Auth Gate');
+  assert.ok(indexHtml.includes('id="sidebarThemeControl"'), 'Expected prominent segmented theme switcher in desktop sidebar');
+  assert.ok(indexHtml.includes('id="mobileThemeToggleBtn"'), 'Expected compact prominent theme toggle in mobile top bar');
+  assert.ok(indexHtml.includes('id="drawerThemeControl"'), 'Expected segmented theme switcher in mobile drawer');
+  assert.ok(indexHtml.includes('data-theme-set="light"'), 'Expected explicit light mode segment button');
+  assert.ok(indexHtml.includes('data-theme-set="dark"'), 'Expected explicit dark mode segment button');
+
+  assert.ok(css.includes('body.theme-transitioning'), 'Expected global smooth theme transition class');
+  assert.ok(css.includes('.theme-segmented-control::before'), 'Expected animated sliding thumb indicator');
+  assert.ok(css.includes('body[data-theme="light"] .theme-segmented-control::before'), 'Expected light thumb position');
+  assert.ok(css.includes('body[data-theme="dark"] .theme-segmented-control::before'), 'Expected dark thumb position');
+
+  assert.ok(appJs.includes('function setThemeMode('), 'Expected setThemeMode helper');
+  assert.ok(appJs.includes("localStorage.setItem('momi_theme', nextMode)"), 'Expected localStorage theme persistence');
+  assert.ok(appJs.includes("classList.add('theme-transitioning')"), 'Expected animated transition toggle on theme change');
+  assert.ok(appJs.includes("meta[name=\"theme-color\"]"), 'Expected dynamic theme-color meta update');
+});
+

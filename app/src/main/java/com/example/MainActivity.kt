@@ -205,14 +205,18 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val appCtx = applicationContext
+            val coroutineScope = rememberCoroutineScope()
             var themePreference by remember { mutableStateOf(ThemePreference.SYSTEM) }
             var appColorScheme by remember { mutableStateOf(AppColorScheme.EMERALD_MAROON) }
+            var hasLocalThemeSelection by remember { mutableStateOf(false) }
 
             LaunchedEffect(appCtx) {
                 val (loadedTheme, loadedScheme) = withContext(Dispatchers.IO) {
                     AppearancePrefs.loadThemePreference(appCtx) to AppearancePrefs.loadColorScheme(appCtx)
                 }
-                themePreference = loadedTheme
+                if (!hasLocalThemeSelection) {
+                    themePreference = loadedTheme
+                }
                 appColorScheme = loadedScheme
             }
 
@@ -223,7 +227,15 @@ class MainActivity : ComponentActivity() {
                 AppNavigation(
                     incomingIntent = latestIncomingIntent.value,
                     onConsumeIncomingIntent = { latestIncomingIntent.value = null },
-                    onThemePreferenceChange = { themePreference = it },
+                    themePreference = themePreference,
+                    onPersistThemePreference = { nextPref ->
+                        hasLocalThemeSelection = true
+                        themePreference = nextPref
+                        coroutineScope.launch(Dispatchers.IO) {
+                            AppearancePrefs.saveThemePreference(appCtx, nextPref)
+                        }
+                    },
+                    onSyncThemePreference = { themePreference = it },
                     onColorSchemeChange = { appColorScheme = it }
                 )
             }
@@ -257,7 +269,9 @@ class MainActivity : ComponentActivity() {
 private fun AppNavigation(
     incomingIntent: Intent?,
     onConsumeIncomingIntent: () -> Unit,
-    onThemePreferenceChange: (ThemePreference) -> Unit,
+    themePreference: ThemePreference,
+    onPersistThemePreference: (ThemePreference) -> Unit,
+    onSyncThemePreference: (ThemePreference) -> Unit,
     onColorSchemeChange: (AppColorScheme) -> Unit
 ) {
     val context = LocalContext.current
@@ -306,6 +320,8 @@ private fun AppNavigation(
 
         AuthUiState.Unauthenticated -> {
             SignInScreen(
+                themePreference = themePreference,
+                onThemeChange = onPersistThemePreference,
                 onAuthSuccess = {
                     // MomiAuthStateManager transitions reactively to Authenticated.
                 }
@@ -348,13 +364,18 @@ private fun AppNavigation(
                         MomiInterstitialController.preload(context, monetizationConfig)
                     }
                 }
+                val appearanceLoaded by viewModel.appearanceLoaded.collectAsStateWithLifecycle()
                 val vmThemePreference by viewModel.themePreference.collectAsStateWithLifecycle()
                 val vmColorScheme by viewModel.colorScheme.collectAsStateWithLifecycle()
-                LaunchedEffect(vmThemePreference) {
-                    onThemePreferenceChange(vmThemePreference)
+                LaunchedEffect(appearanceLoaded, vmThemePreference) {
+                    if (appearanceLoaded) {
+                        onSyncThemePreference(vmThemePreference)
+                    }
                 }
-                LaunchedEffect(vmColorScheme) {
-                    onColorSchemeChange(vmColorScheme)
+                LaunchedEffect(appearanceLoaded, vmColorScheme) {
+                    if (appearanceLoaded) {
+                        onColorSchemeChange(vmColorScheme)
+                    }
                 }
 
                 LumaApp(
@@ -914,7 +935,9 @@ private fun LumaApp(
                                 onSubmitComment = { post, text -> viewModel.submitComment(post.id, text) },
                                 onDeleteComment = { post, comment -> viewModel.deleteComment(post.id, comment) },
                                 onToggleCommentLike = { post, comment -> viewModel.toggleCommentLike(post.id, comment) },
-                                onExpandComments = { post -> viewModel.loadCommentsForPost(post.id) }
+                                onExpandComments = { post -> viewModel.loadCommentsForPost(post.id) },
+                                themePreference = themePreference,
+                                onThemeChange = { viewModel.setThemePreference(context, it) }
                             )
                         }
 

@@ -7,6 +7,9 @@ import com.example.data.model.Post
 import com.example.data.model.sortFeedWithBoostPriority
 import com.example.data.supabase.MomiSupabaseSchema
 import com.example.ui.theme.AppColorScheme
+import com.example.ui.theme.ThemePreference
+import com.example.ui.theme.nextQuickThemePreference
+import com.example.ui.theme.resolveThemeIsDark
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -77,5 +80,30 @@ class MonetizationAndBoostTest {
         assertTrue(defaultConfig.admobEnabled)
         assertEquals("2.3", defaultConfig.latestVersionName)
         assertFalse(defaultConfig.partnerPromoTitle.isBlank())
+    }
+
+    @Test
+    fun themeResolutionAndQuickToggleSwitchReliablyAcrossSystemLightAndDark() {
+        assertTrue(resolveThemeIsDark(ThemePreference.DARK, systemInDarkTheme = false))
+        assertFalse(resolveThemeIsDark(ThemePreference.LIGHT, systemInDarkTheme = true))
+        assertTrue(resolveThemeIsDark(ThemePreference.SYSTEM, systemInDarkTheme = true))
+        assertFalse(resolveThemeIsDark(ThemePreference.SYSTEM, systemInDarkTheme = false))
+
+        assertEquals(
+            ThemePreference.LIGHT,
+            nextQuickThemePreference(ThemePreference.SYSTEM, systemInDarkTheme = true)
+        )
+        assertEquals(
+            ThemePreference.DARK,
+            nextQuickThemePreference(ThemePreference.SYSTEM, systemInDarkTheme = false)
+        )
+        assertEquals(
+            ThemePreference.LIGHT,
+            nextQuickThemePreference(ThemePreference.DARK, systemInDarkTheme = false)
+        )
+        assertEquals(
+            ThemePreference.DARK,
+            nextQuickThemePreference(ThemePreference.LIGHT, systemInDarkTheme = true)
+        )
     }
 }

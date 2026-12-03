@@ -75,12 +75,16 @@ import com.example.auth.onResendEmailOtpClicked
 import com.example.auth.onSendWhatsAppOtpClicked
 import com.example.auth.onVerifyEmailOtpClicked
 import com.example.auth.onVerifyWhatsAppOtpClicked
+import com.example.ui.components.ProminentThemeTogglePill
 import com.example.ui.theme.LocalMomiBrandGradient
 import com.example.ui.theme.LumaScriptFamily
+import com.example.ui.theme.ThemePreference
 
 @Composable
 fun SignInScreen(
     onAuthSuccess: () -> Unit,
+    themePreference: ThemePreference = ThemePreference.SYSTEM,
+    onThemeChange: (ThemePreference) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -125,7 +129,7 @@ fun SignInScreen(
         }
     }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(
@@ -139,9 +143,24 @@ fun SignInScreen(
             )
             .systemBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 24.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 440.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ProminentThemeTogglePill(
+                themePreference = themePreference,
+                onThemeChange = onThemeChange,
+                testTagName = "signin_theme_toggle_pill"
+            )
+        }
+
         Card(
             modifier = Modifier
                 .fillMaxWidth()

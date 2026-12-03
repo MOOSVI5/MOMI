@@ -19,9 +19,17 @@
       <div class="auth-card">
         <div class="auth-brand-row">
           <img src="./assets/momi-icon.jpg" alt="Momi App Icon" class="auth-logo-img" />
-          <div>
+          <div style="flex:1;min-width:0;">
             <h1 class="brand-script">Momi</h1>
             <p class="muted">Web &amp; Desktop Studio</p>
+          </div>
+          <div class="theme-segmented-control auth-theme-switcher" role="radiogroup" aria-label="Theme mode">
+            <button type="button" class="theme-seg-btn" role="radio" aria-checked="false" data-theme-set="light">
+              <span aria-hidden="true">&#9728;</span> Light
+            </button>
+            <button type="button" class="theme-seg-btn active" role="radio" aria-checked="true" data-theme-set="dark">
+              <span aria-hidden="true">&#9790;</span> Dark
+            </button>
           </div>
         </div>
         <h2 class="auth-headline">Your Momi feed, stories, clips, live studio &amp; marketplace — synced in real time.</h2>
@@ -202,11 +210,19 @@
           <button id="installPwaBtn" type="button" class="btn-outline btn-sm hidden">
             Install App
           </button>
-          <div class="sidebar-controls-row">
-            <button id="themeToggleBtn" type="button" class="icon-chip" title="Toggle Dark/Light Mode">
-              &#9788; <span class="sidebar-label" id="themeModeLabel">Dark</span>
+          <div class="theme-segmented-control sidebar-label" id="sidebarThemeControl" role="radiogroup" aria-label="Theme mode">
+            <button type="button" class="theme-seg-btn" role="radio" aria-checked="false" data-theme-set="light">
+              <span aria-hidden="true">&#9728;</span> Light
             </button>
-            <button id="soundToggleBtn" type="button" class="icon-chip" title="Toggle Alert Chimes">
+            <button type="button" class="theme-seg-btn active" role="radio" aria-checked="true" data-theme-set="dark">
+              <span aria-hidden="true">&#9790;</span> Dark
+            </button>
+          </div>
+          <div class="sidebar-controls-row">
+            <button id="themeToggleBtn" type="button" class="icon-chip compact-only" title="Toggle Dark/Light Mode" aria-label="Toggle Dark/Light Mode">
+              <span class="theme-toggle-icon" aria-hidden="true">&#9790;</span> <span class="sidebar-label" id="themeModeLabel">Dark</span>
+            </button>
+            <button id="soundToggleBtn" type="button" class="icon-chip sidebar-sound-chip" title="Toggle Alert Chimes">
               &#128276; <span class="sidebar-label" id="soundModeLabel">On</span>
             </button>
           </div>
@@ -230,6 +246,10 @@
           <span class="brand-script">Momi</span>
         </div>
         <div class="mobile-header-actions">
+          <button type="button" id="mobileThemeToggleBtn" class="theme-pill-compact" aria-label="Switch between light and dark theme" title="Switch Light / Dark Mode">
+            <span class="theme-toggle-icon" aria-hidden="true">&#9790;</span>
+            <span id="mobileThemeLabel">Dark</span>
+          </button>
           <button type="button" class="owner-pill-btn hidden" id="mobileAdminBtn" data-nav="admin" aria-label="Owner Console">&#9881; Owner</button>
           <button type="button" class="icon-btn" data-nav="communities" aria-label="Pages and Groups" title="Pages & Groups">&#9670;</button>
           <button type="button" class="icon-btn" data-nav="live" aria-label="Live Rooms" title="Live">&#9673;</button>
@@ -268,10 +288,15 @@
             <button type="button" class="nav-item" id="drawerAiBtn">&#10022; <span>Momi AI Studio</span></button>
           </nav>
           <div class="mobile-drawer-footer">
-            <div class="sidebar-controls-row">
-              <button type="button" class="icon-chip" id="drawerThemeBtn">&#9788; Toggle Theme</button>
-              <button type="button" class="icon-chip" id="drawerSoundBtn">&#128276; Toggle Sound</button>
+            <div class="theme-segmented-control" id="drawerThemeControl" role="radiogroup" aria-label="Theme mode mobile">
+              <button type="button" class="theme-seg-btn" role="radio" aria-checked="false" data-theme-set="light">
+                <span aria-hidden="true">&#9728;</span> Light
+              </button>
+              <button type="button" class="theme-seg-btn active" role="radio" aria-checked="true" data-theme-set="dark">
+                <span aria-hidden="true">&#9790;</span> Dark
+              </button>
             </div>
+            <button type="button" class="icon-chip full-width" id="drawerSoundBtn">&#128276; Toggle Sound</button>
             <select id="drawerSchemeSelect" class="scheme-select" aria-label="Color palette mobile">
               <option value="EMERALD_MAROON">Emerald Green &amp; Maroon</option>
               <option value="GOLD_EMERALD">Gold &amp; Emerald Green</option>

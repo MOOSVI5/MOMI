@@ -168,7 +168,14 @@ const state = {
   viewedProfileUid: null,
   carouselIndex: {},
   videoCache: {},
-  themeMode: localStorage.getItem('momi_theme') || 'dark',
+  themeMode: (() => {
+    const saved = localStorage.getItem('momi_theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+    if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+      return 'light';
+    }
+    return 'dark';
+  })(),
   scheme: normalizeColorScheme(localStorage.getItem('momi_scheme') || 'EMERALD_MAROON'),
   soundEnabled: localStorage.getItem('momi_sound') !== 'false',
   aiChatHistory: [
@@ -386,11 +393,33 @@ document.getElementById('installPwaBtn')?.addEventListener('click', async () => 
   document.getElementById('installPwaBtn')?.classList.add('hidden');
 });
 
+let themeTransitionTimer = null;
+
 function applyAppearance() {
-  document.body.dataset.theme = state.themeMode;
+  const isLight = state.themeMode === 'light';
+  const normalizedTheme = isLight ? 'light' : 'dark';
+  state.themeMode = normalizedTheme;
+  document.body.dataset.theme = normalizedTheme;
   document.body.dataset.scheme = state.scheme;
+  if (document.documentElement?.style) {
+    document.documentElement.style.colorScheme = normalizedTheme;
+  }
+  const metaThemeColor = document.querySelector('meta[name="theme-color"]');
+  if (metaThemeColor) {
+    metaThemeColor.setAttribute('content', isLight ? '#f6f7f9' : '#070b0a');
+  }
   const themeLbl = document.getElementById('themeModeLabel');
-  if (themeLbl) themeLbl.textContent = state.themeMode === 'dark' ? 'Dark' : 'Light';
+  if (themeLbl) themeLbl.textContent = isLight ? 'Light' : 'Dark';
+  const mobileThemeLbl = document.getElementById('mobileThemeLabel');
+  if (mobileThemeLbl) mobileThemeLbl.textContent = isLight ? 'Light' : 'Dark';
+  document.querySelectorAll('.theme-toggle-icon').forEach((iconEl) => {
+    iconEl.innerHTML = isLight ? '&#9728;' : '&#9790;';
+  });
+  document.querySelectorAll('[data-theme-set]').forEach((btn) => {
+    const active = btn.getAttribute('data-theme-set') === normalizedTheme;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', String(active));
+  });
   const soundLbl = document.getElementById('soundModeLabel');
   if (soundLbl) soundLbl.textContent = state.soundEnabled ? 'On' : 'Muted';
   const sel = document.getElementById('schemeSelect');
@@ -401,10 +430,24 @@ function applyAppearance() {
 
 applyAppearance();
 
-function toggleThemeMode() {
-  state.themeMode = state.themeMode === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('momi_theme', state.themeMode);
+function setThemeMode(mode, { animate = true } = {}) {
+  const nextMode = mode === 'light' ? 'light' : 'dark';
+  const changed = state.themeMode !== nextMode;
+  state.themeMode = nextMode;
+  localStorage.setItem('momi_theme', nextMode);
+  if (animate && changed && document.body?.classList) {
+    document.body.classList.add('theme-transitioning');
+    if (themeTransitionTimer) clearTimeout(themeTransitionTimer);
+    themeTransitionTimer = setTimeout(() => {
+      document.body?.classList?.remove('theme-transitioning');
+      themeTransitionTimer = null;
+    }, 320);
+  }
   applyAppearance();
+}
+
+function toggleThemeMode() {
+  setThemeMode(state.themeMode === 'dark' ? 'light' : 'dark', { animate: true });
 }
 
 function toggleSoundMode() {
@@ -415,7 +458,13 @@ function toggleSoundMode() {
   showToast(state.soundEnabled ? 'Alert chimes enabled' : 'Alert chimes muted');
 }
 
+document.querySelectorAll('[data-theme-set]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setThemeMode(btn.getAttribute('data-theme-set'), { animate: true });
+  });
+});
 document.getElementById('themeToggleBtn')?.addEventListener('click', toggleThemeMode);
+document.getElementById('mobileThemeToggleBtn')?.addEventListener('click', toggleThemeMode);
 document.getElementById('drawerThemeBtn')?.addEventListener('click', toggleThemeMode);
 document.getElementById('soundToggleBtn')?.addEventListener('click', toggleSoundMode);
 document.getElementById('drawerSoundBtn')?.addEventListener('click', toggleSoundMode);
