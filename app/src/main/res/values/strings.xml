@@ -65,5 +65,7 @@
     <string name="action_remove_bookmark">Remove from Saved</string>
     <string name="saved_empty_title">Nothing saved yet</string>
     <string name="saved_empty_subtitle">Tap the bookmark button on any feed, clip, or discovery card to save it here.</string>
+    <string name="live_like_action">Like</string>
+    <string name="live_like_cd">Like live stream</string>
 </resources>
 

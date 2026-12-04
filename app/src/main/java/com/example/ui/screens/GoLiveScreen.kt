@@ -15,14 +15,18 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,8 +91,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,10 +102,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.R
 import com.example.data.model.LiveComment
 import com.example.data.model.LiveStream
 import com.example.data.model.UserProfile
+import com.example.ui.components.FloatingLiveHeartsOverlay
 import com.example.ui.components.LumaAvatar
+import com.example.ui.components.computeRemoteHeartDelta
 import com.example.ui.theme.MaroonBright
 import com.example.ui.theme.SilkBlueLight
 import com.example.util.MediaAssets
@@ -115,6 +125,7 @@ fun GoLiveScreen(
     onEndLive: () -> Unit,
     onPublishFrame: (seq: Long, frameData: String, cameraEnabled: Boolean, micMuted: Boolean) -> Unit,
     onSendComment: (String) -> Unit,
+    onSendHeart: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -162,6 +173,40 @@ fun GoLiveScreen(
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var lastCapturedFrameData by remember { mutableStateOf("") }
+    var localHeartTick by remember(activeStream?.id) { mutableIntStateOf(0) }
+    var remoteHeartTick by remember(activeStream?.id) { mutableIntStateOf(0) }
+    var remoteHeartBurstCount by remember(activeStream?.id) { mutableIntStateOf(1) }
+    var lastObservedLikesCount by remember(activeStream?.id) { mutableStateOf<Long?>(null) }
+    var pendingLocalTapCredit by remember(activeStream?.id) { mutableIntStateOf(0) }
+    val likeButtonPulse = remember { Animatable(1f) }
+
+    LaunchedEffect(localHeartTick) {
+        if (localHeartTick > 0) {
+            likeButtonPulse.snapTo(1.28f)
+            likeButtonPulse.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        }
+    }
+
+    LaunchedEffect(activeStream?.likesCount) {
+        val currentLikes = activeStream?.likesCount ?: return@LaunchedEffect
+        val (remoteSpawns, remainingCredit) = computeRemoteHeartDelta(
+            previousCount = lastObservedLikesCount,
+            currentCount = currentLikes,
+            localTapCredit = pendingLocalTapCredit
+        )
+        pendingLocalTapCredit = remainingCredit
+        lastObservedLikesCount = currentLikes
+        if (remoteSpawns > 0) {
+            remoteHeartBurstCount = remoteSpawns
+            remoteHeartTick += 1
+        }
+    }
 
     val currentIsLive by rememberUpdatedState(isLive)
     val currentCameraEnabled by rememberUpdatedState(cameraEnabled)
@@ -855,21 +900,37 @@ fun GoLiveScreen(
                     }
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color.Black.copy(alpha = 0.5f))
-                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFFD92D4E).copy(alpha = 0.85f))
+                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
+                            .clickable {
+                                localHeartTick += 1
+                                pendingLocalTapCredit += 1
+                                onSendHeart()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("go_live_like_button"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Favorite,
-                            contentDescription = "Live likes",
-                            tint = MaroonBright,
-                            modifier = Modifier.size(16.dp)
+                            contentDescription = stringResource(R.string.live_like_cd),
+                            tint = Color.White,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer {
+                                    scaleX = likeButtonPulse.value
+                                    scaleY = likeButtonPulse.value
+                                }
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = MediaAssets.formatCompactCount(activeStream?.likesCount ?: 0L),
+                            text = if ((activeStream?.likesCount ?: 0L) > 0L) {
+                                MediaAssets.formatCompactCount(activeStream?.likesCount ?: 0L)
+                            } else {
+                                stringResource(R.string.live_like_action)
+                            },
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
@@ -900,6 +961,20 @@ fun GoLiveScreen(
                     Text("End Live Video", fontWeight = FontWeight.Bold)
                 }
             }
+        }
+
+        if (isLive) {
+            FloatingLiveHeartsOverlay(
+                localBurstTick = localHeartTick,
+                remoteBurstTick = remoteHeartTick,
+                remoteBurstCount = remoteHeartBurstCount,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(end = 4.dp, bottom = 136.dp)
+                    .testTag("go_live_floating_hearts_overlay")
+            )
         }
     }
 }

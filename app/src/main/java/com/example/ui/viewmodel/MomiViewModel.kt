@@ -716,7 +716,18 @@ class MomiViewModel(
             state.first?.let { s ->
                 supaLiveStreams.update { current ->
                     if (current.any { it.id == s.id }) {
-                        current.map { if (it.id == s.id) s else it }
+                        current.map { existing ->
+                            if (existing.id == s.id) {
+                                val safeLikes = if (s.isLive && existing.isLive) {
+                                    maxOf(s.likesCount, existing.likesCount)
+                                } else {
+                                    s.likesCount
+                                }
+                                s.copy(likesCount = safeLikes)
+                            } else {
+                                existing
+                            }
+                        }
                     } else {
                         current + s
                     }
@@ -1404,7 +1415,7 @@ class MomiViewModel(
         supaLiveStreams,
         allProfiles
     ) { roomTriple, sStreams, profiles ->
-        val raw = roomTriple.first ?: sStreams.firstOrNull { it.id == streamId }
+        val raw = sStreams.firstOrNull { it.id == streamId } ?: roomTriple.first
         raw?.let { s ->
             val p = profiles.firstOrNull { it.userId == s.userId }
             s.copy(

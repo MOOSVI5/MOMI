@@ -2,10 +2,13 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -57,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -72,19 +77,24 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.model.LiveComment
 import com.example.data.model.LiveFrame
 import com.example.data.model.LiveGiftItem
 import com.example.data.model.LiveStream
 import com.example.data.model.UserWallet
+import com.example.ui.components.FloatingLiveHeartsOverlay
 import com.example.ui.components.LumaAvatar
 import com.example.ui.components.SendGiftBottomSheet
+import com.example.ui.components.computeRemoteHeartDelta
 import com.example.ui.theme.SilkBlueLight
 import com.example.util.MediaAssets
 import kotlinx.coroutines.Dispatchers
@@ -117,8 +127,47 @@ fun LiveViewerScreen(
     var joinedSuccessfully by remember(streamId) { mutableStateOf(false) }
     var activeGiftBannerText by remember { mutableStateOf<String?>(null) }
     var lastSeenGiftCommentId by remember(streamId) { mutableStateOf<String?>(null) }
-    var heartBurstTick by remember { mutableStateOf(0) }
+    var localHeartTick by remember(streamId) { mutableIntStateOf(0) }
+    var remoteHeartTick by remember(streamId) { mutableIntStateOf(0) }
+    var remoteHeartBurstCount by remember(streamId) { mutableIntStateOf(1) }
+    var lastObservedLikesCount by remember(streamId) { mutableStateOf<Long?>(null) }
+    var pendingLocalTapCredit by remember(streamId) { mutableIntStateOf(0) }
+    val likeButtonPulse = remember { Animatable(1f) }
     val listState = rememberLazyListState()
+
+    LaunchedEffect(localHeartTick) {
+        if (localHeartTick > 0) {
+            likeButtonPulse.snapTo(1.28f)
+            likeButtonPulse.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        }
+    }
+
+    LaunchedEffect(stream?.likesCount) {
+        val currentLikes = stream?.likesCount ?: return@LaunchedEffect
+        val (remoteSpawns, remainingCredit) = computeRemoteHeartDelta(
+            previousCount = lastObservedLikesCount,
+            currentCount = currentLikes,
+            localTapCredit = pendingLocalTapCredit
+        )
+        pendingLocalTapCredit = remainingCredit
+        lastObservedLikesCount = currentLikes
+        if (remoteSpawns > 0) {
+            remoteHeartBurstCount = remoteSpawns
+            remoteHeartTick += 1
+        }
+    }
+
+    fun triggerLikeBurst() {
+        localHeartTick += 1
+        pendingLocalTapCredit += 1
+        onSendHeart()
+    }
 
     val latestOnJoin by rememberUpdatedState(onJoin)
     val latestOnLeave by rememberUpdatedState(onLeave)
@@ -357,24 +406,28 @@ fun LiveViewerScreen(
                     ) {
                         Row(
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Color(0xFFD92D4E).copy(alpha = 0.9f))
-                                .clickable {
-                                    heartBurstTick += 1
-                                    onSendHeart()
-                                }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .clickable { triggerLikeBurst() }
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .testTag("stage_live_like_button"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Favorite,
-                                contentDescription = "Send heart",
+                                contentDescription = stringResource(R.string.live_like_cd),
                                 tint = Color.White,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer {
+                                        scaleX = likeButtonPulse.value
+                                        scaleY = likeButtonPulse.value
+                                    }
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Send Heart",
+                                text = stringResource(R.string.live_like_action),
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
@@ -734,25 +787,32 @@ fun LiveViewerScreen(
                     }
                     Row(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(20.dp))
-                            .background(Color(0xFFD92D4E).copy(alpha = 0.85f))
-                            .clickable {
-                                heartBurstTick += 1
-                                onSendHeart()
-                            }
-                            .padding(horizontal = 11.dp, vertical = 10.dp)
+                            .background(Color(0xFFD92D4E).copy(alpha = 0.88f))
+                            .clickable { triggerLikeBurst() }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("send_live_heart_button"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Favorite,
-                            contentDescription = "Send heart",
+                            contentDescription = stringResource(R.string.live_like_cd),
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer {
+                                    scaleX = likeButtonPulse.value
+                                    scaleY = likeButtonPulse.value
+                                }
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = MediaAssets.formatCompactCount(stream.likesCount),
+                            text = if (stream.likesCount > 0L) {
+                                MediaAssets.formatCompactCount(stream.likesCount)
+                            } else {
+                                stringResource(R.string.live_like_action)
+                            },
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
@@ -762,22 +822,18 @@ fun LiveViewerScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = heartBurstTick > 0,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 28.dp, bottom = 116.dp)
-        ) {
-            LaunchedEffect(heartBurstTick) {
-                delay(900L)
-                heartBurstTick = 0
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color(0xFFFF4D6D), modifier = Modifier.size(28.dp))
-                Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color(0xFFFF85A1), modifier = Modifier.size(20.dp))
-            }
+        if (stream != null && stream.isLive) {
+            FloatingLiveHeartsOverlay(
+                localBurstTick = localHeartTick,
+                remoteBurstTick = remoteHeartTick,
+                remoteBurstCount = remoteHeartBurstCount,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(end = 4.dp, bottom = 78.dp)
+                    .testTag("floating_live_hearts_overlay")
+            )
         }
     }
 }

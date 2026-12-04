@@ -1720,6 +1720,9 @@ private fun LumaApp(
                                 onSendComment = { text ->
                                     viewModel.sendLiveComment(streamId, text)
                                 },
+                                onSendHeart = {
+                                    viewModel.sendLiveHeart(streamId)
+                                },
                                 onClose = { navController.popBackStack() }
                             )
                         }
