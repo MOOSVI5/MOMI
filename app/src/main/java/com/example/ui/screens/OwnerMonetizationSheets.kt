@@ -135,7 +135,7 @@ fun OwnerMonetizationAndPlaySheet(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Live AdMob monetization synced across Android & Web.",
+                    text = "Live AdMob monetization synced via Supabase.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -275,7 +275,7 @@ fun OwnerMonetizationAndPlaySheet(
                                 .testTag("save_monetizers_config_button")
                         ) {
                             Text(
-                                text = if (isSaving) "Saving..." else "Save Monetizer Settings (Android & Web)",
+                                text = if (isSaving) "Saving..." else "Save Monetizer Settings",
                                 fontWeight = FontWeight.Bold
                             )
                         }

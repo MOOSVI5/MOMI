@@ -49,7 +49,7 @@ object MomiLinks {
     fun buildProfileShareText(username: String): String {
         val clean = sanitizeUsername(username) ?: "momi"
         val url = buildProfileShareUrl(clean)
-        return "Check out @$clean on Momi:\n$url\n\nWeb & Desktop: $WEB_APP_URL\nGet Android App: $ANDROID_APK_URL"
+        return "Check out @$clean on Momi:\n$url\n\nGet Android App: $ANDROID_APK_URL"
     }
 
     fun parseDeepLink(uri: Uri?): MomiDeepLink? {

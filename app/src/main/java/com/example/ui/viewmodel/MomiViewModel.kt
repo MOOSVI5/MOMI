@@ -3456,7 +3456,7 @@ class MomiViewModel(
                 .onSuccess {
                     supaMonetizationConfig.value = finalCfg
                     cachedMonetizationConfig.value = finalCfg
-                    _statusNotice.value = "Updated AdMob config for Android & Web!"
+                    _statusNotice.value = "Updated AdMob config!"
                     onComplete(true)
                 }
                 .onFailure { err ->

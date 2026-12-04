@@ -179,7 +179,7 @@ class MomiAiAssistantRepository(
                     "3. Enable creator gifts & Credits inside Wallet and Live rooms."
             }
             listOf("story", "stories", "24", "expire").any { q.contains(it) } -> {
-                "Momi Stories stay visible for exactly 24 hours from publish time, then expire automatically across Android and Web. Tap '+' on Your Story to publish a photo story anytime."
+                "Momi Stories stay visible for exactly 24 hours from publish time, then expire automatically. Tap '+' on Your Story to publish a photo story anytime."
             }
             listOf("like", "view", "viewer", "who saw", "analytics", "stat").any { q.contains(it) } -> {
                 "Tap the likes count or views count on any post card or post detail page to open the full list of people who liked and viewed that post."

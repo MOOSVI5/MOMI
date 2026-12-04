@@ -32,7 +32,6 @@ object AppUpdateChecker {
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/MOOSVI5/MOMI/releases/latest"
     private const val RELEASES_FALLBACK_URL = "https://github.com/MOOSVI5/MOMI/releases/latest"
     private const val LATEST_APK_FALLBACK_URL = "https://github.com/MOOSVI5/MOMI/releases/latest/download/Momi-latest.apk"
-    private const val WEB_VERSION_MANIFEST_URL = "https://moosvi5.github.io/MOMI/version.json"
     private const val PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=${BuildConfig.APPLICATION_ID}"
 
     private val client by lazy {
@@ -103,12 +102,7 @@ object AppUpdateChecker {
                     .onSuccess { it?.let(candidates::add) }
                     .onFailure { if (it is Exception) lastFailure = it }
 
-                // 2) Live Web version.json (auto-stamped by GitHub Actions on EVERY push to main)
-                fetchWebManifestUpdate()
-                    .onSuccess { it?.let(candidates::add) }
-                    .onFailure { if (it is Exception) lastFailure = it }
-
-                // 3) Supabase app_config (Owner Console instant version bump)
+                // 2) Supabase app_config (Owner Console instant version bump)
                 supabaseConfig?.let { cfg ->
                     evaluateSupabaseConfigUpdate(cfg, isPlayStoreInstall = false)?.let(candidates::add)
                 }
@@ -208,62 +202,6 @@ object AppUpdateChecker {
                     isPlayStoreManaged = false,
                     sourceLabel = "GitHub Release",
                     remoteBuildNumber = remoteBuildNumber
-                )
-            }
-        }
-    }
-
-    private fun fetchWebManifestUpdate(): Result<AvailableAppUpdate?> = runCatching {
-        val request = Request.Builder()
-            .url("$WEB_VERSION_MANIFEST_URL?t=${System.currentTimeMillis()}")
-            .header("Cache-Control", "no-cache")
-            .header("User-Agent", "Momi-Android/${BuildConfig.VERSION_NAME}")
-            .build()
-
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                error("Version manifest check returned HTTP ${response.code}")
-            }
-            val rawBody = response.body?.string().orEmpty()
-            if (rawBody.isBlank()) return@runCatching null
-
-            val json = JSONObject(rawBody)
-            val remoteVersion = json.optString("versionName", "")
-                .removePrefix("v")
-                .removePrefix("V")
-                .trim()
-            val remoteCode = json.optInt("versionCode", 0)
-            val remoteBuild = json.optInt("buildNumber", 0)
-            val commitSha = json.optString("commitSha", "").trim()
-            val title = json.optString("releaseTitle", "").trim()
-                .ifBlank { "Momi v${remoteVersion.ifBlank { BuildConfig.VERSION_NAME }}" }
-            val notes = json.optString("releaseNotes", "").trim()
-                .ifBlank { "New pushed update available for Momi." }
-            val apkUrl = json.optString("apkUrl", LATEST_APK_FALLBACK_URL)
-                .ifBlank { LATEST_APK_FALLBACK_URL }
-
-            val isNewer = isCandidateNewer(
-                candidateVersion = remoteVersion.ifBlank { BuildConfig.VERSION_NAME },
-                currentVersion = BuildConfig.VERSION_NAME,
-                candidateVersionCode = remoteCode,
-                currentVersionCode = BuildConfig.VERSION_CODE,
-                candidateBuildNumber = remoteBuild,
-                currentBuildNumber = BuildConfig.CI_BUILD_NUMBER
-            )
-
-            if (!isNewer) {
-                null
-            } else {
-                val buildTag = if (remoteBuild > 0) "Build #$remoteBuild${if (commitSha.isNotBlank()) " · $commitSha" else ""}" else ""
-                AvailableAppUpdate(
-                    latestVersionName = remoteVersion.ifBlank { BuildConfig.VERSION_NAME },
-                    releaseTitle = if (buildTag.isNotBlank()) "$title ($buildTag)" else title,
-                    releaseNotes = notes,
-                    downloadUrl = apkUrl,
-                    isApkDirectLink = apkUrl.endsWith(".apk", ignoreCase = true),
-                    isPlayStoreManaged = false,
-                    sourceLabel = "Live Push Manifest",
-                    remoteBuildNumber = remoteBuild
                 )
             }
         }

@@ -1,6 +1,6 @@
 {
   "name": "Momi",
-  "description": "A real-time Supabase-synced social photo, story, clips, and community Android & Web app with White + Grey, Emerald Green + Maroon, and Gold + Emerald Green themes.",
+  "description": "A real-time Supabase-synced social photo, story, clips, and community Android app with White + Grey, Emerald Green + Maroon, and Gold + Emerald Green themes.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
