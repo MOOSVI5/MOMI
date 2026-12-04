@@ -128,11 +128,11 @@ object MediaAssets {
     private const val TAG = "MediaAssets"
     const val MAX_POST_VIDEO_DURATION_MS = 4_800_000L // 80 minutes
     const val MAX_STORY_VIDEO_DURATION_MS = 30_000L
-    const val NORMALIZED_MAX_SHORT_EDGE_PX = 720
+    const val NORMALIZED_MAX_SHORT_EDGE_PX = 1080
     const val NORMALIZED_TARGET_FPS = 30f
-    const val NORMALIZED_DEFAULT_VIDEO_BITRATE = 2_200_000
-    const val NORMALIZED_LONG_VIDEO_BITRATE = 1_500_000
-    const val MAX_PASSTHROUGH_BITRATE = 3_500_000L
+    const val NORMALIZED_DEFAULT_VIDEO_BITRATE = 4_000_000
+    const val NORMALIZED_LONG_VIDEO_BITRATE = 2_400_000
+    const val MAX_PASSTHROUGH_BITRATE = 8_000_000L
     const val MAX_NORMALIZED_UPLOAD_BYTES = 1_900_000_000L
     private const val INLINE_MAX_RAW_BYTES = 340_000L
     private const val CHUNK_SLICE_RAW_BYTES = 340_000
@@ -742,7 +742,7 @@ object MediaAssets {
                     if (frame != null) {
                         val thumbFile = File(dir, "thumb_${UUID.randomUUID()}.jpg")
                         thumbFile.outputStream().use { thumbOut ->
-                            frame.compress(Bitmap.CompressFormat.JPEG, 82, thumbOut)
+                            frame.compress(Bitmap.CompressFormat.JPEG, 92, thumbOut)
                         }
                         frame.recycle()
                         if (thumbFile.exists() && thumbFile.length() > 0L) {
@@ -778,15 +778,14 @@ object MediaAssets {
             orientedW >= orientedH -> targetShort
             else -> {
                 val scaledH = ((targetShort.toDouble() * orientedH.toDouble()) / orientedW.toDouble()).toInt()
-                ((scaledH / 2) * 2).coerceIn(240, 1280)
+                ((scaledH / 2) * 2).coerceIn(240, 1920)
             }
         }
 
         val needsResolutionScale = shortEdge > NORMALIZED_MAX_SHORT_EDGE_PX ||
             (orientedW > 0 && orientedW % 2 != 0) ||
             (orientedH > 0 && orientedH % 2 != 0)
-        val needsFrameRateCap = meta.frameRateFps > (NORMALIZED_TARGET_FPS + 0.5f) ||
-            meta.frameRateFps <= 0f
+        val needsFrameRateCap = meta.frameRateFps > (NORMALIZED_TARGET_FPS + 0.5f)
         val cleanMime = meta.mimeType.trim().lowercase(Locale.US)
         val cleanExt = meta.fileExtension.trim().lowercase(Locale.US)
         val isCompliantCodec = (cleanMime.isBlank() || cleanMime == MimeTypes.VIDEO_H264 || cleanMime.contains("avc")) &&
@@ -798,7 +797,7 @@ object MediaAssets {
         val shouldTranscode = needsResolutionScale || needsFrameRateCap || needsCodecOrBitrateNormalization
         val targetBitrate = when {
             meta.durationMs > 1_800_000L -> NORMALIZED_LONG_VIDEO_BITRATE
-            targetShort <= 480 -> 1_400_000
+            targetShort <= 480 -> 2_200_000
             else -> NORMALIZED_DEFAULT_VIDEO_BITRATE
         }
 
@@ -812,6 +811,19 @@ object MediaAssets {
             targetFps = NORMALIZED_TARGET_FPS,
             targetBitrateBps = targetBitrate
         )
+    }
+
+    fun detectVideoAspectRatioLabel(meta: VideoSourceMetadata): String {
+        val w = meta.orientedWidthPx
+        val h = meta.orientedHeightPx
+        if (w <= 0 || h <= 0) return "4:5"
+        val ratio = w.toFloat() / h.toFloat()
+        return when {
+            ratio >= 1.35f -> "16:9"
+            ratio <= 0.68f -> "9:16"
+            ratio <= 0.90f -> "4:5"
+            else -> "1:1"
+        }
     }
 
     fun estimateVideoOptimization(
@@ -1187,9 +1199,9 @@ object MediaAssets {
         }
 
         val compressionPasses = listOf(
-            480 to 650_000,
-            360 to 300_000,
-            240 to 180_000
+            720 to 1_600_000,
+            540 to 950_000,
+            360 to 500_000
         )
 
         var sawExportErrorOrTimeout = false

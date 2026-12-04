@@ -67,6 +67,7 @@ import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -181,6 +182,7 @@ fun ProfileScreen(
     onMessageCreator: (UserProfile) -> Unit,
     onOpenUserProfile: (String) -> Unit = {},
     appVersionName: String = "",
+    isCheckingUpdates: Boolean = false,
     notificationSoundsEnabled: Boolean = true,
     canPostSystemNotifications: Boolean = true,
     onToggleNotificationSounds: (Boolean) -> Unit = {},
@@ -196,7 +198,7 @@ fun ProfileScreen(
     onRemoveAllShowcase: () -> Unit = {},
     onAuthorizeShowcaseAccount: (ShowcaseAccount, Boolean) -> Unit = { _, _ -> },
     onCreateShowcaseAccount: (username: String, displayName: String, bio: String, category: String, location: String, isVerified: Boolean, pickedAvatarPath: String?, (Boolean) -> Unit) -> Unit = { _, _, _, _, _, _, _, cb -> cb(false) },
-    onUpdateShowcasePersonaProfile: (ShowcaseAccount, String, String, String, String, Boolean, String?, (Boolean) -> Unit) -> Unit = { _, _, _, _, _, _, _, cb -> cb(false) },
+    onUpdateShowcasePersonaProfile: (ShowcaseAccount, String, String, String, String, String, Boolean, String?, (Boolean) -> Unit) -> Unit = { _, _, _, _, _, _, _, _, cb -> cb(false) },
     onDeleteShowcaseAccount: (String, (Boolean) -> Unit) -> Unit = { _, cb -> cb(false) },
     onPublishCustomShowcasePost: (ShowcaseAccount, String, String, String, String?, String?, Long, Boolean, (Boolean) -> Unit) -> Unit = { _, _, _, _, _, _, _, _, cb -> cb(false) },
     onPublishCustomShowcaseStory: (ShowcaseAccount, String, String, String, String?, String?, Long, String, String, (Boolean) -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, cb -> cb(false) },
@@ -824,6 +826,7 @@ fun ProfileScreen(
                 }
 
                 OutlinedButton(
+                    enabled = !isCheckingUpdates,
                     onClick = {
                         showSettingsSheet = false
                         onCheckForUpdates()
@@ -834,18 +837,25 @@ fun ProfileScreen(
                         .height(48.dp)
                         .testTag("check_updates_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.SystemUpdate,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    if (isCheckingUpdates) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (appVersionName.isNotBlank()) {
-                            "Check for updates (v$appVersionName)"
-                        } else {
-                            "Check for updates"
+                        text = when {
+                            isCheckingUpdates -> "Checking for updates..."
+                            appVersionName.isNotBlank() -> "Check for updates (v$appVersionName)"
+                            else -> "Check for updates"
                         },
                         fontWeight = FontWeight.Bold
                     )
@@ -2008,7 +2018,7 @@ private fun ShowcaseAccountsManagerSheet(
     onRemoveAll: () -> Unit,
     onAuthorizeAccount: (ShowcaseAccount, Boolean) -> Unit,
     onCreateStarter: (String, String, String, String, String, Boolean, String?, (Boolean) -> Unit) -> Unit,
-    onUpdatePersonaProfile: (ShowcaseAccount, String, String, String, String, Boolean, String?, (Boolean) -> Unit) -> Unit,
+    onUpdatePersonaProfile: (ShowcaseAccount, String, String, String, String, String, Boolean, String?, (Boolean) -> Unit) -> Unit,
     onDeleteStarter: (String, (Boolean) -> Unit) -> Unit,
     onPublishCustomPost: (ShowcaseAccount, String, String, String, String?, String?, Long, Boolean, (Boolean) -> Unit) -> Unit,
     onPublishCustomStory: (ShowcaseAccount, String, String, String, String?, String?, Long, String, String, (Boolean) -> Unit) -> Unit,
@@ -2169,6 +2179,7 @@ private fun ShowcaseAccountsManagerSheet(
     }
 
     editingAccount?.let { target ->
+        var draftUsername by remember(target.username) { mutableStateOf(target.username) }
         var draftName by remember(target.username) { mutableStateOf(target.displayName) }
         var draftBio by remember(target.username) { mutableStateOf(target.bio) }
         var draftCategory by remember(target.username) { mutableStateOf(target.category) }
@@ -2177,6 +2188,13 @@ private fun ShowcaseAccountsManagerSheet(
         var pickedAvatarPath by remember(target.username) { mutableStateOf<String?>(null) }
         var confirmDeleteStarter by remember(target.username) { mutableStateOf(false) }
         var savingProfile by remember { mutableStateOf(false) }
+        val sanitizedHandle = remember(draftUsername) {
+            draftUsername.trim()
+                .lowercase()
+                .removePrefix("@")
+                .replace(Regex("[^a-z0-9._]"), "")
+                .take(40)
+        }
 
         val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
@@ -2199,7 +2217,7 @@ private fun ShowcaseAccountsManagerSheet(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     LumaAvatar(
-                        username = target.username,
+                        username = sanitizedHandle.ifBlank { target.username },
                         avatarKey = target.avatarKey,
                         avatarUrl = target.avatarUrl,
                         size = 52.dp
@@ -2226,12 +2244,26 @@ private fun ShowcaseAccountsManagerSheet(
                     }
                 }
                 OutlinedTextField(
+                    value = draftUsername,
+                    onValueChange = { draftUsername = it },
+                    label = { Text("Username (@handle)") },
+                    supportingText = {
+                        Text(
+                            text = if (sanitizedHandle.length >= 3) "@$sanitizedHandle" else "At least 3 characters (letters, digits, . or _)",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("edit_starter_username_input")
+                )
+                OutlinedTextField(
                     value = draftName,
                     onValueChange = { draftName = it },
                     label = { Text("Display Name") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("edit_starter_display_name_input")
                 )
                 OutlinedTextField(
                     value = draftBio,
@@ -2269,11 +2301,12 @@ private fun ShowcaseAccountsManagerSheet(
                     Switch(checked = draftVerified, onCheckedChange = { draftVerified = it })
                 }
                 Button(
-                    enabled = !savingProfile,
+                    enabled = !savingProfile && sanitizedHandle.length >= 3,
                     onClick = {
                         savingProfile = true
                         onUpdatePersonaProfile(
                             target,
+                            sanitizedHandle,
                             draftName,
                             draftBio,
                             draftCategory,
@@ -2286,7 +2319,7 @@ private fun ShowcaseAccountsManagerSheet(
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_starter_profile_button")
                 ) {
                     Text(if (savingProfile) "Saving..." else "Save Starter Profile", fontWeight = FontWeight.Bold)
                 }
@@ -2933,12 +2966,12 @@ private fun ShowcaseAccountsManagerSheet(
                             OutlinedButton(
                                 onClick = { editingAccount = persona },
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.weight(1f).heightIn(min = 40.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("edit_starter_${persona.username}")
                             ) {
                                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Profile", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Text("Rename", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                             Button(
                                 enabled = persona.isAuthorized && !isBusy,

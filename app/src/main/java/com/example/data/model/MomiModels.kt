@@ -139,9 +139,10 @@ data class Post(
 
     val numericAspectRatio: Float
         get() = when {
-            isVideoPost -> 0.85f
-            aspectRatio == "4:5" -> 0.8f
             aspectRatio == "16:9" -> 1.777f
+            aspectRatio == "4:5" -> 0.8f
+            aspectRatio == "9:16" -> 0.72f
+            isVideoPost -> 0.85f
             else -> 1f
         }
 

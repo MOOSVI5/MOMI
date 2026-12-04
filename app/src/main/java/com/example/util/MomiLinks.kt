@@ -9,16 +9,16 @@ sealed class MomiDeepLink {
 }
 
 object MomiLinks {
-    const val WEB_APP_URL = "https://moosvi5.github.io/MOMI/"
-    const val ANDROID_APK_URL = "https://github.com/MOOSVI5/MOMI/releases/latest/download/Momi-v2.1.apk"
-    const val ANDROID_RELEASES_URL = "https://github.com/MOOSVI5/MOMI/releases/latest"
+    const val WEB_APP_URL = "https://syali6512.github.io/Momilite/"
+    const val ANDROID_APK_URL = "https://github.com/syali6512/Momilite/releases/latest/download/Momi-latest.apk"
+    const val ANDROID_RELEASES_URL = "https://github.com/syali6512/Momilite/releases/latest"
 
     private val SAFE_ID_REGEX = Regex("^[a-zA-Z0-9._-]{1,128}$")
 
     fun buildPostShareUrl(postId: String): String {
         val cleanId = sanitizeId(postId)
         return if (cleanId != null) {
-            "${WEB_APP_URL}?post=${Uri.encode(cleanId)}"
+            "${WEB_APP_URL}?post=${java.net.URLEncoder.encode(cleanId, "UTF-8")}"
         } else {
             WEB_APP_URL
         }
@@ -27,7 +27,7 @@ object MomiLinks {
     fun buildProfileShareUrl(username: String): String {
         val cleanUser = sanitizeUsername(username)
         return if (cleanUser != null) {
-            "${WEB_APP_URL}?user=${Uri.encode(cleanUser)}"
+            "${WEB_APP_URL}?user=${java.net.URLEncoder.encode(cleanUser, "UTF-8")}"
         } else {
             WEB_APP_URL
         }
@@ -75,7 +75,9 @@ object MomiLinks {
             }
         }
 
-        if ((scheme == "https" || scheme == "http") && host == "moosvi5.github.io") {
+        if ((scheme == "https" || scheme == "http") &&
+            (host == "syali6512.github.io" || host == "moosvi5.github.io")
+        ) {
             val postParam = uri.getQueryParameter("post") ?: uri.getQueryParameter("p")
             sanitizeId(postParam)?.let { return MomiDeepLink.PostTarget(it) }
 

@@ -131,7 +131,7 @@ import java.io.File
 import java.util.UUID
 
 private val PostCategories = listOf("Travel", "Architecture", "Coffee", "Night", "Minimal")
-private val AspectOptions = listOf("1:1" to 1f, "4:5" to 0.8f, "16:9" to 1.777f)
+private val AspectOptions = listOf("1:1" to 1f, "4:5" to 0.8f, "16:9" to 1.777f, "9:16" to 0.72f)
 private val TrendingHashtagSuggestions = listOf(
     "momi", "ootd", "travel", "coffee", "streetstyle",
     "minimal", "nightvibes", "architecture", "aesthetic", "portrait"
@@ -233,12 +233,16 @@ fun CreatePostScreen(
 
     androidx.compose.runtime.LaunchedEffect(localVideoPath) {
         val path = localVideoPath
-        videoSourceMeta = if (!path.isNullOrBlank()) {
+        val extracted = if (!path.isNullOrBlank()) {
             withContext(Dispatchers.IO) {
                 MediaAssets.extractVideoSourceMetadata(path)
             }
         } else {
             null
+        }
+        videoSourceMeta = extracted
+        if (extracted != null && extracted.orientedWidthPx > 0 && extracted.orientedHeightPx > 0) {
+            selectedAspectRatio = MediaAssets.detectVideoAspectRatioLabel(extracted)
         }
     }
 
@@ -268,6 +272,14 @@ fun CreatePostScreen(
     }
     val previewAspectFloat = when {
         isStoryMode -> 0.68f
+        mediaType == "VIDEO" -> {
+            val meta = videoSourceMeta
+            if (meta != null && meta.orientedWidthPx > 0 && meta.orientedHeightPx > 0) {
+                (meta.orientedWidthPx.toFloat() / meta.orientedHeightPx.toFloat()).coerceIn(0.65f, 1.85f)
+            } else {
+                AspectOptions.firstOrNull { it.first == selectedAspectRatio }?.second ?: 0.85f
+            }
+        }
         mediaType == "IMAGE" -> AspectOptions.firstOrNull { it.first == selectedAspectRatio }?.second ?: 1f
         else -> 1f
     }

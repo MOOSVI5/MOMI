@@ -163,7 +163,7 @@ fun VideoPreviewOptimizationOverlay(
     val targetRes = if (estimate.targetWidthPx > 0 && estimate.targetHeightPx > 0) {
         "${estimate.targetWidthPx}×${estimate.targetHeightPx}"
     } else {
-        "720p"
+        "1080p"
     }
     val targetFps = com.example.util.MediaAssets.formatFrameRate(estimate.targetFps)
     val estimatedSize = com.example.util.MediaAssets.formatFileSize(estimate.estimatedOutputBytes)
@@ -195,7 +195,7 @@ fun VideoPreviewOptimizationOverlay(
         } else {
             append("After transcoding: ~")
             append(estimatedSize)
-            append(" (already meets 720p / 30 fps H.264 specs for fast direct upload).")
+            append(" (already meets 1080p / 30 fps H.264 specs for fast direct upload).")
         }
     }
 

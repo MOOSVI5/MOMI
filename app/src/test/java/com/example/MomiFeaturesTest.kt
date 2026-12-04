@@ -60,12 +60,29 @@ class MomiFeaturesTest {
         )
         val landscape = Post(aspectRatio = "16:9")
         val videoPost = Post(mediaType = "VIDEO", aspectRatio = "1:1")
+        val videoLandscape = Post(mediaType = "VIDEO", aspectRatio = "16:9")
+        val videoPortrait = Post(mediaType = "VIDEO", aspectRatio = "9:16")
 
         assertEquals(0.8f, portrait.numericAspectRatio, 0.001f)
         assertEquals(1.777f, landscape.numericAspectRatio, 0.01f)
         assertEquals(0.85f, videoPost.numericAspectRatio, 0.001f)
+        assertEquals(1.777f, videoLandscape.numericAspectRatio, 0.01f)
+        assertEquals(0.72f, videoPortrait.numericAspectRatio, 0.001f)
         assertEquals(listOf("ootd", "coffee"), portrait.allHashtags)
         assertEquals(listOf("aria.studio", "kenji"), portrait.allTaggedUsernames)
+
+        assertEquals(
+            "16:9",
+            MediaAssets.detectVideoAspectRatioLabel(
+                com.example.util.VideoSourceMetadata(widthPx = 1920, heightPx = 1080)
+            )
+        )
+        assertEquals(
+            "9:16",
+            MediaAssets.detectVideoAspectRatioLabel(
+                com.example.util.VideoSourceMetadata(widthPx = 1920, heightPx = 1080, rotationDegrees = 90)
+            )
+        )
     }
 
     @Test
@@ -88,19 +105,22 @@ class MomiFeaturesTest {
     @Test
     fun momiLinks_builds_and_parses_canonical_post_and_profile_deep_links() {
         val postUrl = MomiLinks.buildPostShareUrl("post_abc_123")
-        assertEquals("https://moosvi5.github.io/MOMI/?post=post_abc_123", postUrl)
+        assertEquals("https://syali6512.github.io/Momilite/?post=post_abc_123", postUrl)
 
         val parsedPost = MomiLinks.parseDeepLink(Uri.parse(postUrl))
         assertEquals(MomiDeepLink.PostTarget("post_abc_123"), parsedPost)
 
-        val parsedHashPost = MomiLinks.parseDeepLink(Uri.parse("https://moosvi5.github.io/MOMI/#post-post_xyz_9"))
+        val parsedHashPost = MomiLinks.parseDeepLink(Uri.parse("https://syali6512.github.io/Momilite/#post-post_xyz_9"))
         assertEquals(MomiDeepLink.PostTarget("post_xyz_9"), parsedHashPost)
+
+        val parsedLegacyPost = MomiLinks.parseDeepLink(Uri.parse("https://moosvi5.github.io/MOMI/?post=post_legacy_1"))
+        assertEquals(MomiDeepLink.PostTarget("post_legacy_1"), parsedLegacyPost)
 
         val parsedSchemePost = MomiLinks.parseDeepLink(Uri.parse("momi://post/post_777"))
         assertEquals(MomiDeepLink.PostTarget("post_777"), parsedSchemePost)
 
         val profileUrl = MomiLinks.buildProfileShareUrl("@aria.studio")
-        assertEquals("https://moosvi5.github.io/MOMI/?user=aria.studio", profileUrl)
+        assertEquals("https://syali6512.github.io/Momilite/?user=aria.studio", profileUrl)
         assertEquals(MomiDeepLink.UserTarget("aria.studio"), MomiLinks.parseDeepLink(Uri.parse(profileUrl)))
 
         val shareBody = MomiLinks.buildPostShareText(

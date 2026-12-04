@@ -639,8 +639,8 @@ class SupabaseMigrationTest {
         assertTrue(plan4k.shouldTranscode)
         assertTrue(plan4k.needsResolutionScale)
         assertTrue(plan4k.needsFrameRateCap)
-        assertEquals(720, plan4k.targetShortEdgePx)
-        assertEquals(720, plan4k.targetOutputHeightPx)
+        assertEquals(1080, plan4k.targetShortEdgePx)
+        assertEquals(1080, plan4k.targetOutputHeightPx)
         assertEquals(30f, plan4k.targetFps)
         assertEquals(com.example.util.MediaAssets.NORMALIZED_DEFAULT_VIDEO_BITRATE, plan4k.targetBitrateBps)
 
@@ -657,11 +657,11 @@ class SupabaseMigrationTest {
         )
         val planPortrait = com.example.util.MediaAssets.computeVideoNormalizationPlan(portraitHevc60)
         assertTrue(planPortrait.shouldTranscode)
-        assertTrue(planPortrait.needsResolutionScale)
+        assertFalse(planPortrait.needsResolutionScale)
         assertTrue(planPortrait.needsFrameRateCap)
         assertTrue(planPortrait.needsCodecOrBitrateNormalization)
-        assertEquals(720, planPortrait.targetShortEdgePx)
-        assertEquals(1280, planPortrait.targetOutputHeightPx)
+        assertEquals(1080, planPortrait.targetShortEdgePx)
+        assertEquals(1920, planPortrait.targetOutputHeightPx)
 
         val alreadyCompliant = com.example.util.VideoSourceMetadata(
             widthPx = 720,
@@ -680,12 +680,17 @@ class SupabaseMigrationTest {
         assertFalse(planCompliant.needsFrameRateCap)
         assertFalse(planCompliant.needsCodecOrBitrateNormalization)
 
+        val missingFpsTagCompliant = alreadyCompliant.copy(frameRateFps = 0f, widthPx = 1080, heightPx = 1920, bitrateBps = 5_000_000L)
+        val planMissingFps = com.example.util.MediaAssets.computeVideoNormalizationPlan(missingFpsTagCompliant)
+        assertFalse(planMissingFps.shouldTranscode)
+        assertFalse(planMissingFps.needsFrameRateCap)
+
         val eightyMinuteVideo = com.example.util.VideoSourceMetadata(
             widthPx = 1920,
             heightPx = 1080,
             rotationDegrees = 0,
             frameRateFps = 30f,
-            bitrateBps = 8_000_000L,
+            bitrateBps = 10_000_000L,
             durationMs = 4_800_000L,
             mimeType = "video/avc",
             fileSizeBytes = 1_500_000_000L,
@@ -713,14 +718,14 @@ class SupabaseMigrationTest {
         assertTrue(estPortrait.willTranscode)
         assertEquals(1080, estPortrait.sourceWidthPx)
         assertEquals(1920, estPortrait.sourceHeightPx)
-        assertEquals(720, estPortrait.targetWidthPx)
-        assertEquals(1280, estPortrait.targetHeightPx)
+        assertEquals(1080, estPortrait.targetWidthPx)
+        assertEquals(1920, estPortrait.targetHeightPx)
         assertEquals(30f, estPortrait.targetFps)
-        assertTrue(estPortrait.estimatedOutputBytes in 15_000_000L..20_000_000L)
+        assertTrue(estPortrait.estimatedOutputBytes in 28_000_000L..34_000_000L)
 
         // Story 30s trim halves duration and reduces estimated size proportionally
         val estTrimmed = com.example.util.MediaAssets.estimateVideoOptimization(portrait1080p60, effectiveDurationMs = 30_000L)
-        assertTrue(estTrimmed.estimatedOutputBytes in 7_500_000L..10_000_000L)
+        assertTrue(estTrimmed.estimatedOutputBytes in 14_000_000L..17_000_000L)
         assertTrue(estTrimmed.estimatedOutputBytes < estPortrait.estimatedOutputBytes)
 
         val compliantClip = com.example.util.VideoSourceMetadata(
@@ -967,5 +972,96 @@ class SupabaseMigrationTest {
         assertTrue(vmSource.contains("val commentsByPost: StateFlow<Map<String, List<Comment>>>"))
         assertTrue(vmSource.contains("fun deleteComment(postId: String, comment: Comment)"))
         assertTrue(vmSource.contains("if (comment.userId != currentUserId) return"))
+    }
+
+    @Test
+    fun realtimeClientJoinRejectionSchedulesReconnectInsteadOfStalling() {
+        val rt = SupabaseRealtimeClient(
+            rawBaseUrl = "https://example.supabase.co",
+            rawAnonKey = "sb_publishable_1234567890abcdef"
+        )
+        val sentFrames = mutableListOf<String>()
+        val fakeSocket = object : okhttp3.WebSocket {
+            override fun request(): okhttp3.Request = okhttp3.Request.Builder().url("https://example.supabase.co").build()
+            override fun queueSize(): Long = 0L
+            override fun send(text: String): Boolean {
+                sentFrames.add(text)
+                return true
+            }
+            override fun send(bytes: okio.ByteString): Boolean = true
+            override fun close(code: Int, reason: String?): Boolean = true
+            override fun cancel() {}
+        }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined + kotlinx.coroutines.Job())
+        rt.attachSocketForTesting(fakeSocket, scope)
+
+        // First phx_reply error triggers wildcard fallback join send
+        rt.handleIncomingMessage(
+            fakeSocket,
+            """{"topic":"realtime:public","event":"phx_reply","payload":{"status":"error","response":{"reason":"unauthorized"}}}"""
+        )
+        assertEquals(1, sentFrames.size)
+
+        // Second phx_reply error schedules reconnect instead of hanging in CONNECTING
+        rt.handleIncomingMessage(
+            fakeSocket,
+            """{"topic":"realtime:public","event":"phx_reply","payload":{"status":"error","response":{"reason":"still unauthorized"}}}"""
+        )
+        assertEquals(
+            com.example.data.supabase.SupabaseRealtimeConnectionState.RECONNECTING,
+            rt.connectionState.value.state
+        )
+        rt.disconnect()
+    }
+
+    @Test
+    fun appVersionMatchesConfigAndUpdateUrlsPointToMomilite() {
+        assertNull(
+            com.example.util.AppUpdateChecker.evaluateSupabaseConfigUpdate(
+                config = com.example.data.model.AdMonetizationConfig(latestVersionName = "2.3"),
+                isPlayStoreInstall = false
+            )
+        )
+        val futureUpdate = com.example.util.AppUpdateChecker.evaluateSupabaseConfigUpdate(
+            config = com.example.data.model.AdMonetizationConfig(latestVersionName = "2.4"),
+            isPlayStoreInstall = false
+        )
+        assertNotNull(futureUpdate)
+        assertTrue(futureUpdate!!.downloadUrl.contains("syali6512/Momilite"))
+        assertTrue(com.example.util.MomiLinks.ANDROID_APK_URL.contains("syali6512/Momilite"))
+    }
+
+    @Test
+    fun videoAspectRatioAndMomiliteLinkFormattingWork() {
+        val videoSquare = Post(mediaType = "VIDEO", aspectRatio = "1:1")
+        val videoWide = Post(mediaType = "VIDEO", aspectRatio = "16:9")
+        val videoTall = Post(mediaType = "VIDEO", aspectRatio = "9:16")
+        val videoPortrait = Post(mediaType = "VIDEO", aspectRatio = "4:5")
+
+        assertEquals(0.85f, videoSquare.numericAspectRatio, 0.001f)
+        assertEquals(16f / 9f, videoWide.numericAspectRatio, 0.01f)
+        assertEquals(0.72f, videoTall.numericAspectRatio, 0.001f)
+        assertEquals(0.8f, videoPortrait.numericAspectRatio, 0.001f)
+
+        assertEquals(
+            "16:9",
+            com.example.util.MediaAssets.detectVideoAspectRatioLabel(
+                com.example.util.VideoSourceMetadata(widthPx = 1920, heightPx = 1080, rotationDegrees = 0)
+            )
+        )
+        assertEquals(
+            "9:16",
+            com.example.util.MediaAssets.detectVideoAspectRatioLabel(
+                com.example.util.VideoSourceMetadata(widthPx = 1920, heightPx = 1080, rotationDegrees = 90)
+            )
+        )
+        assertEquals(
+            "https://syali6512.github.io/Momilite/?post=post_abc_123",
+            com.example.util.MomiLinks.buildPostShareUrl("post_abc_123")
+        )
+        assertEquals(
+            "https://syali6512.github.io/Momilite/?user=aria.studio",
+            com.example.util.MomiLinks.buildProfileShareUrl("@aria.studio")
+        )
     }
 }

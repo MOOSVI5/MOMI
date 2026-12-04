@@ -340,6 +340,7 @@ fun MomiVideoPlayer(
             imageUrl = fallbackImageUrl,
             filterTag = filterTag,
             contentDescription = "Video preview",
+            contentScale = contentScale,
             modifier = Modifier
                 .fillMaxSize()
                 .let { base ->
@@ -648,11 +649,16 @@ fun MomiVideoPlayer(
                 }
             }
 
+            val videoAlpha by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (isPlaying && firstFrameRendered) 1f else 0f,
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 180),
+                label = "video_frame_alpha"
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds()
-                    .alpha(if (isPlaying && firstFrameRendered) 1f else 0f),
+                    .alpha(videoAlpha),
                 contentAlignment = Alignment.Center
             ) {
                 ContentFrame(

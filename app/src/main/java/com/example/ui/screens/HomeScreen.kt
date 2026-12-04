@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -244,171 +245,181 @@ fun HomeScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
     ) {
-        // Momi Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        // Momi Top Bar (responsive so logo + icons never crowd or clip on compact phones)
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Box {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { filterMenuOpen = true }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "Momi",
-                        fontFamily = LumaScriptFamily,
-                        fontSize = 34.sp,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowDown,
-                        contentDescription = "Switch feed view",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                DropdownMenu(
-                    expanded = filterMenuOpen,
-                    onDismissRequest = { filterMenuOpen = false }
-                ) {
-                    listOf("For You", "Following", "Saved").forEach { option ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = option,
-                                    fontWeight = if (feedFilter == option) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (feedFilter == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            onClick = {
-                                feedFilter = option
-                                filterMenuOpen = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onOpenCommunities,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("home_communities_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Groups,
-                        contentDescription = "Open Pages and Groups",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(25.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onOpenMarketplace,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("home_marketplace_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Storefront,
-                        contentDescription = "Open Momi Marketplace",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(25.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onOpenSearch,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("home_search_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = "Search creators and posts",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(25.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onOpenAiAssistant,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("ai_assistant_fab")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = "Momi AI Assistant",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(23.dp)
-                    )
-                }
-
-                // Notifications / Activity Heart
-                Box(contentAlignment = Alignment.TopEnd) {
-                    IconButton(
-                        onClick = onOpenNotifications,
+            val isCompactTopBar = maxWidth < 430.dp
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("notifications_button")
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { filterMenuOpen = true }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
+                        Text(
+                            text = "Momi",
+                            fontFamily = LumaScriptFamily,
+                            fontSize = if (isCompactTopBar) 30.sp else 34.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Icon(
-                            imageVector = Icons.Outlined.FavoriteBorder,
-                            contentDescription = "Activity",
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "Switch feed view",
                             tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    if (unreadNotificationCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .padding(top = 10.dp, end = 10.dp)
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.tertiary)
-                        )
+                    DropdownMenu(
+                        expanded = filterMenuOpen,
+                        onDismissRequest = { filterMenuOpen = false }
+                    ) {
+                        listOf("For You", "Following", "Saved").forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = option,
+                                        fontWeight = if (feedFilter == option) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (feedFilter == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    feedFilter = option
+                                    filterMenuOpen = false
+                                }
+                            )
+                        }
                     }
                 }
 
-                // Direct Messages Paper Plane
-                Box(contentAlignment = Alignment.TopEnd) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = onOpenMessages,
+                        onClick = onOpenCommunities,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .testTag("messages_button")
+                            .testTag("home_communities_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Send,
-                            contentDescription = "Messages",
+                            imageVector = Icons.Filled.Groups,
+                            contentDescription = "Open Pages and Groups",
                             tint = MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier.size(24.dp)
                         )
                     }
-                    if (unreadMessageCount > 0) {
-                        Box(
+
+                    IconButton(
+                        onClick = onOpenMarketplace,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_marketplace_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Storefront,
+                            contentDescription = "Open Momi Marketplace",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    if (!isCompactTopBar) {
+                        IconButton(
+                            onClick = onOpenSearch,
                             modifier = Modifier
-                                .padding(top = 6.dp, end = 6.dp)
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.tertiary),
-                            contentAlignment = Alignment.Center
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_search_button")
                         ) {
-                            Text(
-                                text = unreadMessageCount.coerceAtMost(9).toString(),
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search creators and posts",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(24.dp)
                             )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onOpenAiAssistant,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("ai_assistant_fab")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = "Momi AI Assistant",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    // Notifications / Activity Heart
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        IconButton(
+                            onClick = onOpenNotifications,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("notifications_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FavoriteBorder,
+                                contentDescription = "Activity",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        if (unreadNotificationCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 10.dp, end = 10.dp)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.tertiary)
+                            )
+                        }
+                    }
+
+                    // Direct Messages Paper Plane
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        IconButton(
+                            onClick = onOpenMessages,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("messages_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Send,
+                                contentDescription = "Messages",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+                        if (unreadMessageCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 6.dp, end = 6.dp)
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.tertiary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = unreadMessageCount.coerceAtMost(9).toString(),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }

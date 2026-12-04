@@ -80,7 +80,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -435,6 +438,7 @@ private fun LumaApp(
     val marketProducts by viewModel.marketProducts.collectAsStateWithLifecycle()
     val marketOrders by viewModel.marketOrders.collectAsStateWithLifecycle()
     val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+    val isCheckingUpdates by viewModel.isCheckingUpdates.collectAsStateWithLifecycle()
     val aiMessages by viewModel.aiMessages.collectAsStateWithLifecycle()
     val aiUiState by viewModel.aiUiState.collectAsStateWithLifecycle()
     val aiStatus by viewModel.aiStatus.collectAsStateWithLifecycle()
@@ -490,6 +494,19 @@ private fun LumaApp(
                 AppearancePrefs.markNotificationPermissionPrompted(appCtx)
             }
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -1173,6 +1190,7 @@ private fun LumaApp(
                                     openUserProfile(targetUid)
                                 },
                                 appVersionName = BuildConfig.VERSION_NAME,
+                                isCheckingUpdates = isCheckingUpdates,
                                 notificationSoundsEnabled = notificationSoundsEnabled,
                                 canPostSystemNotifications = canPostSystemNotifications,
                                 onToggleNotificationSounds = { enabled ->
@@ -1235,10 +1253,11 @@ private fun LumaApp(
                                         onComplete = onDone
                                     )
                                 },
-                                onUpdateShowcasePersonaProfile = { account, displayName, bio, category, location, isVerified, pickedAvatarPath, onDone ->
+                                onUpdateShowcasePersonaProfile = { account, newUsername, displayName, bio, category, location, isVerified, pickedAvatarPath, onDone ->
                                     viewModel.updateShowcasePersonaProfile(
                                         context = context,
                                         account = account,
+                                        newUsername = newUsername,
                                         displayName = displayName,
                                         bio = bio,
                                         category = category,
@@ -1856,20 +1875,41 @@ private fun LumaApp(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.dismissAvailableUpdate(context)
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl))
-                            )
+                        val started = AppUpdateChecker.startUpdateDownload(context.applicationContext, update)
+                        if (started) {
+                            viewModel.dismissAvailableUpdate(context)
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (update.isApkDirectLink) {
+                                        "Downloading Momi v${update.latestVersionName} APK — check notifications to install."
+                                    } else {
+                                        "Opening Momi v${update.latestVersionName} release page..."
+                                    }
+                                )
+                            }
+                        } else {
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Could not start download — opening releases page.")
+                            }
+                            AppUpdateChecker.openUpdateUrlInBrowser(context.applicationContext)
                         }
                     }
                 ) {
-                    Text("Update Now")
+                    Text(if (update.isApkDirectLink) "Download & Update" else "Update Now")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.dismissAvailableUpdate(context) }) {
-                    Text("Later")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            AppUpdateChecker.openUpdateUrlInBrowser(context.applicationContext, update.downloadUrl)
+                        }
+                    ) {
+                        Text("Releases")
+                    }
+                    TextButton(onClick = { viewModel.dismissAvailableUpdate(context) }) {
+                        Text("Later")
+                    }
                 }
             }
         )

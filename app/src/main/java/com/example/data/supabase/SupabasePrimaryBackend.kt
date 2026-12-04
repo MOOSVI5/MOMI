@@ -622,6 +622,76 @@ class SupabasePrimaryBackend(
     suspend fun deleteShowcaseAccount(username: String): Result<Unit> =
         client.deleteRows("showcase_accounts", "username=eq.${urlEncode(username)}")
 
+    suspend fun renameAndPropagateShowcaseAccount(
+        oldUsername: String,
+        updated: ShowcaseAccount
+    ): Result<Unit> {
+        val upsertRes = upsertShowcaseAccount(updated)
+        if (upsertRes.isFailure) return upsertRes
+
+        val oldEnc = urlEncode(oldUsername)
+        val handleChanged = !oldUsername.equals(updated.username, ignoreCase = true)
+        if (handleChanged) {
+            client.deleteRows("showcase_accounts", "username=eq.$oldEnc")
+        }
+
+        val postPatch = linkedMapOf<String, Any?>(
+            "author_username" to updated.username.take(50),
+            "author_display_name" to updated.displayName.take(80),
+            "author_verified" to updated.isVerified
+        )
+        client.patchRows(
+            "posts",
+            "id=like.showcase_*&author_username=eq.$oldEnc",
+            postPatch
+        )
+
+        client.patchRows(
+            "stories",
+            "id=like.showcase_*&username=eq.$oldEnc",
+            linkedMapOf("username" to updated.username.take(50))
+        )
+
+        client.patchRows(
+            "comments",
+            "id=like.showcase_*&author_username=eq.$oldEnc",
+            linkedMapOf("author_username" to updated.username.take(50))
+        )
+
+        val newProfileUid = "showcase_${updated.username}"
+        val profile = UserProfile(
+            id = newProfileUid,
+            userId = newProfileUid,
+            username = updated.username,
+            displayName = updated.displayName,
+            category = updated.category,
+            bio = updated.bio,
+            avatarKey = updated.avatarKey,
+            avatarUrl = updated.avatarUrl,
+            isVerified = updated.isVerified
+        )
+        client.upsertRows(
+            "profiles",
+            listOf(MomiSupabaseSchema.toProfileRow(profile)),
+            onConflict = "user_id"
+        )
+        if (handleChanged) {
+            client.patchRows(
+                "profiles",
+                "user_id=eq.${urlEncode("showcase_$oldUsername")}",
+                linkedMapOf(
+                    "username" to updated.username.take(50),
+                    "display_name" to updated.displayName.take(80),
+                    "bio" to updated.bio.take(300),
+                    "category" to updated.category.take(80),
+                    "avatar_url" to updated.avatarUrl,
+                    "is_verified" to updated.isVerified
+                )
+            )
+        }
+        return Result.success(Unit)
+    }
+
     suspend fun publishCustomShowcasePost(account: ShowcaseAccount, post: Post): Result<Unit> {
         val ownerUid = post.userId.ifBlank { "showcase_${account.username}" }
         if (ownerUid.startsWith("showcase_")) {

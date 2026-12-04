@@ -355,7 +355,7 @@ private fun RelatedExploreNoteCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(0.85f)
+                    .aspectRatio(post.numericAspectRatio.coerceIn(0.72f, 1.35f))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 PostMediaImage(

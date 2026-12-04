@@ -61,6 +61,7 @@ class SupabaseRealtimeClient(
     private val refCounter = AtomicInteger(1)
     @Volatile private var activeScope: CoroutineScope? = null
     @Volatile private var tokenProvider: () -> String? = { MomiSupabaseClient.activeSession?.accessToken }
+    @Volatile private var tokenRefresher: (suspend (Boolean) -> String?)? = null
     @Volatile private var activeSocket: WebSocket? = null
     @Volatile private var heartbeatJob: Job? = null
     @Volatile private var reconnectJob: Job? = null
@@ -73,6 +74,7 @@ class SupabaseRealtimeClient(
     fun connect(
         scope: CoroutineScope,
         forceReconnect: Boolean = false,
+        tokenRefresher: (suspend (Boolean) -> String?)? = null,
         accessTokenProvider: () -> String? = { MomiSupabaseClient.activeSession?.accessToken }
     ) {
         if (!isConfigured()) {
@@ -88,6 +90,7 @@ class SupabaseRealtimeClient(
                 _connectionState.value.state != SupabaseRealtimeConnectionState.DISCONNECTED
             activeScope = scope
             tokenProvider = accessTokenProvider
+            this.tokenRefresher = tokenRefresher
             if (alreadyRunning && !forceReconnect) {
                 shouldUpdateTokenOnly = true
             } else {
@@ -97,10 +100,44 @@ class SupabaseRealtimeClient(
             }
         }
         if (shouldUpdateTokenOnly) {
-            updateAccessToken(accessTokenProvider())
+            val refresher = this.tokenRefresher
+            if (refresher != null) {
+                scope.launch(Dispatchers.IO) {
+                    val fresh = runCatching { refresher(false) }.getOrNull() ?: accessTokenProvider()
+                    updateAccessToken(fresh)
+                }
+            } else {
+                updateAccessToken(accessTokenProvider())
+            }
             return
         }
         openSocket()
+    }
+
+    fun ensureConnected(scope: CoroutineScope) {
+        if (!isConfigured()) return
+        val needsOpen = synchronized(stateLock) {
+            activeScope = scope
+            stopped || activeSocket == null || _connectionState.value.state == SupabaseRealtimeConnectionState.DISCONNECTED
+        }
+        if (needsOpen) {
+            synchronized(stateLock) {
+                stopped = false
+                reconnectAttempts = 0
+                usedWildcardFallback = false
+            }
+            openSocket()
+        } else {
+            val refresher = tokenRefresher
+            if (refresher != null) {
+                scope.launch(Dispatchers.IO) {
+                    val fresh = runCatching { refresher(false) }.getOrNull() ?: tokenProvider()
+                    updateAccessToken(fresh)
+                }
+            } else {
+                updateAccessToken(tokenProvider())
+            }
+        }
     }
 
     /**
@@ -157,6 +194,15 @@ class SupabaseRealtimeClient(
         )
     }
 
+    internal fun attachSocketForTesting(webSocket: WebSocket, scope: CoroutineScope) {
+        synchronized(stateLock) {
+            stopped = false
+            usedWildcardFallback = false
+            activeScope = scope
+            activeSocket = webSocket
+        }
+    }
+
     private fun openSocket() {
         val wsUrl = buildRealtimeWebSocketUrl(rawBaseUrl, rawAnonKey)
         if (wsUrl.isEmpty()) return
@@ -208,19 +254,44 @@ class SupabaseRealtimeClient(
                     runCatching { webSocket.close(1000, "Superseded") }
                     return
                 }
-                val token = tokenProvider()?.trim().takeUnless { it.isNullOrEmpty() }
-                    ?: rawAnonKey.trim().takeIf { MomiSupabaseSchema.isLegacyJwtKey(it) }
-                val joinMsg = buildJoinPayload(
-                    topic = REALTIME_TOPIC,
-                    ref = refCounter.getAndIncrement().toString(),
-                    accessToken = token,
-                    tables = MomiSupabaseSchema.TABLES.toList()
-                )
-                val sent = runCatching { webSocket.send(joinMsg) }.getOrDefault(false)
-                if (sent) {
-                    startHeartbeat(webSocket)
+                val refresher = tokenRefresher
+                val scope = activeScope
+                if (refresher != null && scope != null) {
+                    scope.launch(Dispatchers.IO) {
+                        val refreshedToken = runCatching { refresher(false) }.getOrNull()
+                        val stillCurrent = synchronized(stateLock) { !stopped && webSocket === activeSocket }
+                        if (!stillCurrent) return@launch
+                        val token = refreshedToken?.trim()?.takeUnless { it.isEmpty() }
+                            ?: tokenProvider()?.trim()?.takeUnless { it.isEmpty() }
+                            ?: rawAnonKey.trim().takeIf { MomiSupabaseSchema.isLegacyJwtKey(it) }
+                        val joinMsg = buildJoinPayload(
+                            topic = REALTIME_TOPIC,
+                            ref = refCounter.getAndIncrement().toString(),
+                            accessToken = token,
+                            tables = MomiSupabaseSchema.TABLES.toList()
+                        )
+                        val sent = runCatching { webSocket.send(joinMsg) }.getOrDefault(false)
+                        if (sent) {
+                            startHeartbeat(webSocket)
+                        } else {
+                            scheduleReconnect("Initial join send failed", expectedSocket = webSocket)
+                        }
+                    }
                 } else {
-                    scheduleReconnect("Initial join send failed", expectedSocket = webSocket)
+                    val token = tokenProvider()?.trim().takeUnless { it.isNullOrEmpty() }
+                        ?: rawAnonKey.trim().takeIf { MomiSupabaseSchema.isLegacyJwtKey(it) }
+                    val joinMsg = buildJoinPayload(
+                        topic = REALTIME_TOPIC,
+                        ref = refCounter.getAndIncrement().toString(),
+                        accessToken = token,
+                        tables = MomiSupabaseSchema.TABLES.toList()
+                    )
+                    val sent = runCatching { webSocket.send(joinMsg) }.getOrDefault(false)
+                    if (sent) {
+                        startHeartbeat(webSocket)
+                    } else {
+                        scheduleReconnect("Initial join send failed", expectedSocket = webSocket)
+                    }
                 }
             }
 
@@ -279,6 +350,7 @@ class SupabaseRealtimeClient(
                 }
                 val sent = runCatching { webSocket.send(hb.toString()) }.getOrDefault(false)
                 if (!sent) {
+                    scheduleReconnect("Heartbeat send failed", expectedSocket = webSocket)
                     break
                 }
             }
@@ -332,13 +404,24 @@ class SupabaseRealtimeClient(
         }
     }
 
-    private fun handleIncomingMessage(webSocket: WebSocket, rawText: String) {
-        val json = runCatching { JSONObject(rawText) }.getOrNull() ?: return
-        val eventName = json.optString("event")
+    internal fun handleIncomingMessage(webSocket: WebSocket, rawText: String) {
+        val json = runCatching { JSONObject(rawText) }.getOrNull()
+        val parsedControl = runCatching {
+            if (json == null) null
+            else Triple(
+                json.optString("event"),
+                json.optString("topic"),
+                json.optJSONObject("payload")?.optString("status").orEmpty()
+            )
+        }.getOrNull()
+        val eventName = parsedControl?.first
+            ?: Regex(""""event"\s*:\s*"([^"]+)"""").find(rawText)?.groupValues?.getOrNull(1).orEmpty()
         when (eventName) {
             "phx_reply" -> {
-                val topic = json.optString("topic")
-                val status = json.optJSONObject("payload")?.optString("status")
+                val topic = parsedControl?.second
+                    ?: Regex(""""topic"\s*:\s*"([^"]+)"""").find(rawText)?.groupValues?.getOrNull(1).orEmpty()
+                val status = parsedControl?.third
+                    ?: Regex(""""status"\s*:\s*"([^"]+)"""").find(rawText)?.groupValues?.getOrNull(1).orEmpty()
                 if (topic == REALTIME_TOPIC) {
                     if (status == "ok") {
                         _connectionState.value = SupabaseRealtimeStatus(
@@ -355,26 +438,63 @@ class SupabaseRealtimeClient(
                             }
                         }
                         if (shouldFallback) {
-                            val token = tokenProvider()?.trim().takeUnless { it.isNullOrEmpty() }
-                                ?: rawAnonKey.trim().takeIf { MomiSupabaseSchema.isLegacyJwtKey(it) }
-                            runCatching {
-                                webSocket.send(
-                                    buildJoinPayload(
-                                        topic = REALTIME_TOPIC,
-                                        ref = refCounter.getAndIncrement().toString(),
-                                        accessToken = token,
-                                        tables = emptyList()
+                            val refresher = tokenRefresher
+                            val scope = activeScope
+                            if (refresher != null && scope != null) {
+                                scope.launch(Dispatchers.IO) {
+                                    val refreshedToken = runCatching { refresher(true) }.getOrNull()
+                                    val stillCurrent = synchronized(stateLock) { !stopped && webSocket === activeSocket }
+                                    if (!stillCurrent) return@launch
+                                    val token = refreshedToken?.trim()?.takeUnless { it.isEmpty() }
+                                        ?: tokenProvider()?.trim()?.takeUnless { it.isEmpty() }
+                                        ?: rawAnonKey.trim().takeIf { MomiSupabaseSchema.isLegacyJwtKey(it) }
+                                    val sent = runCatching {
+                                        webSocket.send(
+                                            buildJoinPayload(
+                                                topic = REALTIME_TOPIC,
+                                                ref = refCounter.getAndIncrement().toString(),
+                                                accessToken = token,
+                                                tables = emptyList()
+                                            )
+                                        )
+                                    }.getOrDefault(false)
+                                    if (!sent) {
+                                        scheduleReconnect("Fallback join send failed", expectedSocket = webSocket)
+                                    }
+                                }
+                            } else {
+                                val token = tokenProvider()?.trim().takeUnless { it.isNullOrEmpty() }
+                                    ?: rawAnonKey.trim().takeIf { MomiSupabaseSchema.isLegacyJwtKey(it) }
+                                val sent = runCatching {
+                                    webSocket.send(
+                                        buildJoinPayload(
+                                            topic = REALTIME_TOPIC,
+                                            ref = refCounter.getAndIncrement().toString(),
+                                            accessToken = token,
+                                            tables = emptyList()
+                                        )
                                     )
-                                )
+                                }.getOrDefault(false)
+                                if (!sent) {
+                                    scheduleReconnect("Fallback join send failed", expectedSocket = webSocket)
+                                }
                             }
+                        } else {
+                            scheduleReconnect("Channel join rejected (${status.ifBlank { "error" }})", expectedSocket = webSocket)
                         }
                     }
                 }
             }
             "postgres_changes" -> {
-                parseRealtimeChangeEvent(json)?.let { ev ->
-                    _events.tryEmit(ev)
+                val ev = if (json != null && parsedControl != null) {
+                    parseRealtimeChangeEvent(json)
+                } else {
+                    parseRealtimeChangeMessage(rawText)
                 }
+                ev?.let { _events.tryEmit(it) }
+            }
+            "phx_close" -> {
+                scheduleReconnect("Channel closed", expectedSocket = webSocket)
             }
             "phx_error" -> {
                 scheduleReconnect("Channel error", expectedSocket = webSocket)

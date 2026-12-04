@@ -1,7 +1,11 @@
 package com.example.util
 
+import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import com.example.BuildConfig
 import com.example.data.model.AdMonetizationConfig
 import kotlinx.coroutines.CancellationException
@@ -29,9 +33,9 @@ data class AppUpdateCheckResult(
 )
 
 object AppUpdateChecker {
-    private const val LATEST_RELEASE_API = "https://api.github.com/repos/MOOSVI5/MOMI/releases/latest"
-    private const val RELEASES_FALLBACK_URL = "https://github.com/MOOSVI5/MOMI/releases/latest"
-    private const val LATEST_APK_FALLBACK_URL = "https://github.com/MOOSVI5/MOMI/releases/latest/download/Momi-latest.apk"
+    private const val LATEST_RELEASE_API = "https://api.github.com/repos/syali6512/Momilite/releases/latest"
+    private const val RELEASES_FALLBACK_URL = "https://github.com/syali6512/Momilite/releases/latest"
+    private const val LATEST_APK_FALLBACK_URL = "https://github.com/syali6512/Momilite/releases/latest/download/Momi-latest.apk"
     private const val PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=${BuildConfig.APPLICATION_ID}"
 
     private val client by lazy {
@@ -142,6 +146,9 @@ object AppUpdateChecker {
             .build()
 
         client.newCall(request).execute().use { response ->
+            if (response.code == 404) {
+                return@runCatching null
+            }
             if (!response.isSuccessful) {
                 error("GitHub release check returned HTTP ${response.code}")
             }
@@ -213,6 +220,41 @@ object AppUpdateChecker {
     internal const val AUTO_CHECK_COOLDOWN_MS = 1L * 60L * 60L * 1000L
 
     fun playStoreListingUrl(): String = PLAY_STORE_URL
+
+    fun startUpdateDownload(context: Context, update: AvailableAppUpdate): Boolean {
+        val url = update.downloadUrl.trim().ifBlank { RELEASES_FALLBACK_URL }
+        if (update.isApkDirectLink) {
+            val dm = runCatching {
+                context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+            }.getOrNull()
+            if (dm != null) {
+                val enqueued = runCatching {
+                    val fileName = "Momi-v${update.latestVersionName.ifBlank { "latest" }}.apk"
+                    val request = DownloadManager.Request(Uri.parse(url))
+                        .setTitle("Momi v${update.latestVersionName}")
+                        .setDescription("Downloading Momi update APK")
+                        .setMimeType("application/vnd.android.package-archive")
+                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+                        .setAllowedOverMetered(true)
+                        .setAllowedOverRoaming(true)
+                    dm.enqueue(request) > 0L
+                }.getOrDefault(false)
+                if (enqueued) return true
+            }
+        }
+        return openUpdateUrlInBrowser(context, url)
+    }
+
+    fun openUpdateUrlInBrowser(context: Context, url: String = RELEASES_FALLBACK_URL): Boolean {
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.trim().ifBlank { RELEASES_FALLBACK_URL })).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
 
     fun updateBadgeKey(versionName: String, buildNumber: Int = 0): String {
         val clean = versionName.trim()

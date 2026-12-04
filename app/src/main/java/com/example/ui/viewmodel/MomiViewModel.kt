@@ -128,6 +128,9 @@ class MomiViewModel(
     private val _availableUpdate = MutableStateFlow<AvailableAppUpdate?>(null)
     val availableUpdate: StateFlow<AvailableAppUpdate?> = _availableUpdate.asStateFlow()
 
+    private val _isCheckingUpdates = MutableStateFlow(false)
+    val isCheckingUpdates: StateFlow<Boolean> = _isCheckingUpdates.asStateFlow()
+
     private val _aiMessages = MutableStateFlow(
         listOf(
             AiAssistantTurn(
@@ -237,6 +240,7 @@ class MomiViewModel(
     @Volatile private var cachedAppContext: Context? = null
     @Volatile private var activeChatThreadId: String? = null
     @Volatile private var activeLiveRoomId: String? = null
+    @Volatile private var lastAppResumeSyncMs = 0L
     private var realtimeRefreshJob: Job? = null
     private var realtimeListenersJob: Job? = null
     @Volatile private var registeredRealtimeUid: String? = null
@@ -372,13 +376,36 @@ class MomiViewModel(
             }
             realtimeClient.connect(
                 scope = viewModelScope,
-                forceReconnect = true
+                forceReconnect = true,
+                tokenRefresher = { force ->
+                    withContext(Dispatchers.IO) {
+                        supabaseClient.ensureFreshAccessToken(forceRefresh = force)
+                    }
+                }
             ) { MomiSupabaseClient.activeSession?.accessToken }
         } else {
-            realtimeClient.connect(viewModelScope) { MomiSupabaseClient.activeSession?.accessToken }
+            realtimeClient.connect(
+                scope = viewModelScope,
+                tokenRefresher = { force ->
+                    withContext(Dispatchers.IO) {
+                        supabaseClient.ensureFreshAccessToken(forceRefresh = force)
+                    }
+                }
+            ) { MomiSupabaseClient.activeSession?.accessToken }
             if (!freshToken.isNullOrBlank()) {
                 realtimeClient.updateAccessToken(freshToken)
             }
+        }
+    }
+
+    fun onAppResumed() {
+        if (!supabaseClient.isConfigured()) return
+        realtimeClient.ensureConnected(viewModelScope)
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastAppResumeSyncMs < 2_000L) return
+        lastAppResumeSyncMs = nowMs
+        viewModelScope.launch(vmExceptionHandler) {
+            refreshFromSupabase(forceEnsureProfile = false)
         }
     }
 
@@ -704,7 +731,7 @@ class MomiViewModel(
     private fun triggerDebouncedSupabaseRefresh() {
         realtimeRefreshJob?.cancel()
         realtimeRefreshJob = viewModelScope.launch {
-            delay(1200L)
+            delay(350L)
             refreshFromSupabase(forceEnsureProfile = false)
         }
     }
@@ -911,11 +938,15 @@ class MomiViewModel(
     val showcaseAccounts: StateFlow<List<ShowcaseAccount>> = supaShowcaseAccounts
         .map { remote ->
             val remoteByUsername = remote.associateBy { it.username.lowercase() }
-            val presetUsernames = ShowcaseCatalog.PERSONAS.map { it.username.lowercase() }.toSet()
+            val remoteByOrigin = remote.mapNotNull { acct ->
+                val origin = extractShowcaseOrigin(acct.updatedByEmail)
+                if (origin != null) origin.lowercase() to acct else null
+            }.toMap()
             val mergedPresets = ShowcaseCatalog.PERSONAS.map { persona ->
-                val saved = remoteByUsername[persona.username.lowercase()]
+                val saved = remoteByOrigin[persona.username.lowercase()]
+                    ?: remoteByUsername[persona.username.lowercase()]
                 ShowcaseAccount(
-                    username = persona.username,
+                    username = saved?.username?.takeIf { it.isNotBlank() } ?: persona.username,
                     displayName = saved?.displayName?.takeIf { it.isNotBlank() } ?: persona.displayName,
                     avatarKey = saved?.avatarKey?.takeIf { it.isNotBlank() } ?: persona.avatarKey,
                     avatarUrl = saved?.avatarUrl,
@@ -927,7 +958,8 @@ class MomiViewModel(
                     updatedByEmail = saved?.updatedByEmail.orEmpty()
                 )
             }
-            val customAccounts = remote.filter { it.username.lowercase() !in presetUsernames }
+            val claimedUsernames = mergedPresets.map { it.username.lowercase() }.toSet()
+            val customAccounts = remote.filter { it.username.lowercase() !in claimedUsernames }
             mergedPresets + customAccounts
         }
         .stateIn(
@@ -1497,35 +1529,40 @@ class MomiViewModel(
         }
 
         viewModelScope.launch {
-            AppUpdateChecker.checkForUpdate(
-                isPlayStoreInstall = isPlayStoreInstall,
-                supabaseConfig = monetizationConfig.value
-            )
-                .onSuccess { result ->
-                    val candidate = result.availableUpdate
-                    if (candidate != null) {
-                        val isDismissed = effectiveContext != null &&
-                            AppUpdateChecker.isVersionDismissed(
-                                effectiveContext,
-                                candidate.latestVersionName,
-                                candidate.remoteBuildNumber
-                            )
-                        if (manual || !isDismissed) {
-                            _availableUpdate.value = candidate
-                        }
-                    } else if (manual) {
-                        _statusNotice.value = if (isPlayStoreInstall) {
-                            "Momi v${result.currentVersionName} is managed and updated automatically through Google Play."
-                        } else {
-                            "You are on the latest Momi version (v${result.currentVersionName})."
+            if (manual) _isCheckingUpdates.value = true
+            try {
+                AppUpdateChecker.checkForUpdate(
+                    isPlayStoreInstall = isPlayStoreInstall,
+                    supabaseConfig = monetizationConfig.value
+                )
+                    .onSuccess { result ->
+                        val candidate = result.availableUpdate
+                        if (candidate != null) {
+                            val isDismissed = effectiveContext != null &&
+                                AppUpdateChecker.isVersionDismissed(
+                                    effectiveContext,
+                                    candidate.latestVersionName,
+                                    candidate.remoteBuildNumber
+                                )
+                            if (manual || !isDismissed) {
+                                _availableUpdate.value = candidate
+                            }
+                        } else if (manual) {
+                            _statusNotice.value = if (isPlayStoreInstall) {
+                                "Momi v${result.currentVersionName} is managed and updated automatically through Google Play."
+                            } else {
+                                "You are on the latest Momi version (v${result.currentVersionName})."
+                            }
                         }
                     }
-                }
-                .onFailure { error ->
-                    if (manual) {
-                        _errorMessage.value = error.localizedMessage ?: "Could not check releases."
+                    .onFailure { error ->
+                        if (manual) {
+                            _errorMessage.value = error.localizedMessage ?: "Could not check releases."
+                        }
                     }
-                }
+            } finally {
+                if (manual) _isCheckingUpdates.value = false
+            }
         }
     }
 
@@ -4262,10 +4299,10 @@ class MomiViewModel(
         }
         val updated = account.copy(
             isAuthorized = authorized,
-            updatedByEmail = initialEmail ?: "syali6511@gmail.com"
+            updatedByEmail = buildShowcaseUpdatedByEmail(account)
         )
         supaShowcaseAccounts.update { list ->
-            list.filterNot { it.username == updated.username } + updated
+            list.filterNot { it.username.equals(updated.username, ignoreCase = true) } + updated
         }
         viewModelScope.launch {
             supabaseBackend.upsertShowcaseAccount(updated)
@@ -4345,9 +4382,29 @@ class MomiViewModel(
         }
     }
 
+    private fun extractShowcaseOrigin(updatedByEmail: String): String? {
+        val marker = "|origin:"
+        val idx = updatedByEmail.indexOf(marker, ignoreCase = true)
+        if (idx < 0) return null
+        return updatedByEmail.substring(idx + marker.length).trim().takeIf { it.isNotBlank() }
+    }
+
+    private fun buildShowcaseUpdatedByEmail(account: ShowcaseAccount): String {
+        val baseEmail = (initialEmail ?: "syali6511@gmail.com").substringBefore("|origin:").trim()
+        val presetUsernames = ShowcaseCatalog.PERSONAS.map { it.username.lowercase() }.toSet()
+        val existingOrigin = extractShowcaseOrigin(account.updatedByEmail)
+        val origin = existingOrigin ?: account.username.lowercase().takeIf { it in presetUsernames }
+        return if (origin != null) {
+            "$baseEmail|origin:$origin".take(120)
+        } else {
+            baseEmail.take(120)
+        }
+    }
+
     fun updateShowcasePersonaProfile(
         context: Context,
         account: ShowcaseAccount,
+        newUsername: String = account.username,
         displayName: String,
         bio: String,
         category: String,
@@ -4361,30 +4418,98 @@ class MomiViewModel(
             onComplete(false)
             return
         }
+        val cleanHandle = newUsername.trim()
+            .lowercase()
+            .removePrefix("@")
+            .replace(Regex("[^a-z0-9._]"), "")
+            .take(40)
+        if (cleanHandle.length < 3) {
+            _errorMessage.value = "Starter username must be at least 3 characters (letters, digits, . or _)."
+            onComplete(false)
+            return
+        }
+        val conflicting = showcaseAccounts.value.any {
+            !it.username.equals(account.username, ignoreCase = true) &&
+                it.username.equals(cleanHandle, ignoreCase = true)
+        }
+        if (conflicting) {
+            _errorMessage.value = "@$cleanHandle is already used by another showcase account."
+            onComplete(false)
+            return
+        }
         viewModelScope.launch {
             _isShowcaseActionBusy.value = true
             val uploadedAvatarUrl = if (!pickedAvatarPath.isNullOrBlank()) {
                 supabaseBackend.uploadImageToStorage(
                     bucket = "momi-avatars",
-                    objectPath = "showcase/${account.username}_avatar_${System.currentTimeMillis()}.jpg",
+                    objectPath = "showcase/${cleanHandle}_avatar_${System.currentTimeMillis()}.jpg",
                     localImagePath = pickedAvatarPath
                 )
             } else null
+            val resolvedAvatarUrl = uploadedAvatarUrl ?: account.avatarUrl
             val updated = account.copy(
-                displayName = displayName.trim().ifBlank { account.displayName }.take(80),
+                username = cleanHandle,
+                displayName = displayName.trim().ifBlank { account.displayName.ifBlank { cleanHandle } }.take(80),
                 bio = bio.trim().take(240),
                 category = category.trim().ifBlank { account.category }.take(40),
                 location = location.trim().take(120),
                 isVerified = isVerified,
-                avatarUrl = uploadedAvatarUrl ?: account.avatarUrl,
-                updatedByEmail = initialEmail ?: "syali6511@gmail.com"
+                avatarUrl = resolvedAvatarUrl,
+                updatedByEmail = buildShowcaseUpdatedByEmail(account)
             )
             supaShowcaseAccounts.update { list ->
-                list.filterNot { it.username.equals(updated.username, ignoreCase = true) } + updated
+                list.filterNot {
+                    it.username.equals(account.username, ignoreCase = true) ||
+                        it.username.equals(updated.username, ignoreCase = true)
+                } + updated
             }
-            supabaseBackend.upsertShowcaseAccount(updated)
+            supaPosts.update { posts ->
+                posts.map { p ->
+                    val isShowcasePost = p.id.startsWith("showcase_") || p.userId.startsWith("showcase_")
+                    if (isShowcasePost && p.authorUsername.equals(account.username, ignoreCase = true)) {
+                        p.copy(
+                            authorUsername = updated.username,
+                            authorDisplayName = updated.displayName,
+                            authorAvatarUrl = resolvedAvatarUrl,
+                            authorVerified = updated.isVerified
+                        )
+                    } else {
+                        p
+                    }
+                }
+            }
+            cachedRawPosts.value = supaPosts.value
+            supaStories.update { storyList ->
+                storyList.map { s ->
+                    val isShowcaseStory = s.id.startsWith("showcase_") || s.userId.startsWith("showcase_")
+                    if (isShowcaseStory && s.username.equals(account.username, ignoreCase = true)) {
+                        s.copy(
+                            username = updated.username,
+                            avatarUrl = resolvedAvatarUrl
+                        )
+                    } else {
+                        s
+                    }
+                }
+            }
+            cachedStories.value = supaStories.value
+            supaCommentsByPost.update { map ->
+                map.mapValues { (_, list) ->
+                    list.map { c ->
+                        if (c.id.startsWith("showcase_") && c.authorUsername.equals(account.username, ignoreCase = true)) {
+                            c.copy(
+                                authorUsername = updated.username,
+                                authorAvatarUrl = resolvedAvatarUrl
+                            )
+                        } else {
+                            c
+                        }
+                    }
+                }
+            }
+            supabaseBackend.renameAndPropagateShowcaseAccount(account.username, updated)
                 .onSuccess {
-                    _statusNotice.value = "Updated profile for @${updated.username}!"
+                    _statusNotice.value = "Updated starter @${updated.username} (${updated.displayName})!"
                     onComplete(true)
                 }
                 .onFailure { err ->
