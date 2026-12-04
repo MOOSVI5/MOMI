@@ -69,6 +69,39 @@ object AppearancePrefs {
     private const val KEY_CACHED_FEED_POSTS = "cached_feed_posts_json"
     private const val KEY_PKR_PAYMENT_CONFIG_JSON = "pkr_payment_config_json"
     private const val KEY_VIDEO_RESUME_PREFIX = "video_resume_ms_"
+    private const val KEY_BOOKMARKED_POST_IDS_PREFIX = "cached_bookmarked_post_ids_"
+
+    fun saveBookmarkedPostIds(context: Context, userId: String, postIds: Set<String>) {
+        if (userId.isBlank()) return
+        val arr = org.json.JSONArray()
+        postIds.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+            .forEach { arr.put(it) }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("$KEY_BOOKMARKED_POST_IDS_PREFIX$userId", arr.toString())
+            .apply()
+    }
+
+    fun loadBookmarkedPostIds(context: Context, userId: String): Set<String> {
+        if (userId.isBlank()) return emptySet()
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("$KEY_BOOKMARKED_POST_IDS_PREFIX$userId", null)
+            ?.takeIf { it.isNotBlank() }
+            ?: return emptySet()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildSet(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i).trim()
+                    if (id.isNotBlank() && id != "null") add(id)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
 
     fun savePkrPaymentConfig(context: Context, config: com.example.data.model.PkrPaymentConfig) {
         val json = org.json.JSONObject().apply {

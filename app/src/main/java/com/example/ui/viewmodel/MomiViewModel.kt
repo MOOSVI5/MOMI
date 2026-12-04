@@ -688,6 +688,9 @@ class MomiViewModel(
                     supaBookmarkedPostIds.update { set ->
                         if (isDelete) set - targetId else set + targetId
                     }
+                    cachedAppContext?.let { appCtx ->
+                        AppearancePrefs.saveBookmarkedPostIds(appCtx, currentUserId, supaBookmarkedPostIds.value)
+                    }
                 }
             }
             "SEEN_STORY" -> {
@@ -1783,6 +1786,11 @@ class MomiViewModel(
         optimisticBookmarks.update { it + (post.id to nextBookmarked) }
         viewModelScope.launch {
             supaBookmarkedPostIds.update { if (nextBookmarked) it + post.id else it - post.id }
+            cachedAppContext?.let { appCtx ->
+                withContext(Dispatchers.IO) {
+                    AppearancePrefs.saveBookmarkedPostIds(appCtx, currentUserId, supaBookmarkedPostIds.value)
+                }
+            }
             supabaseBackend.setInteraction(currentUserId, "BOOKMARK", post.id, nextBookmarked)
                 .onSuccess {
                     optimisticBookmarks.update { it - post.id }
@@ -1790,6 +1798,12 @@ class MomiViewModel(
                 .onFailure { err ->
                     pendingBookmarks.remove(post.id)
                     optimisticBookmarks.update { it - post.id }
+                    supaBookmarkedPostIds.update { if (nextBookmarked) it - post.id else it + post.id }
+                    cachedAppContext?.let { appCtx ->
+                        withContext(Dispatchers.IO) {
+                            AppearancePrefs.saveBookmarkedPostIds(appCtx, currentUserId, supaBookmarkedPostIds.value)
+                        }
+                    }
                     _errorMessage.value = unwrapErrorMessage(err, "Could not update bookmark")
                 }
         }
@@ -4966,6 +4980,9 @@ class MomiViewModel(
                         if (pair.first) nextBookmarks.add(postId) else nextBookmarks.remove(postId)
                     }
                     supaBookmarkedPostIds.value = nextBookmarks
+                    cachedAppContext?.let { appCtx ->
+                        AppearancePrefs.saveBookmarkedPostIds(appCtx, currentUserId, nextBookmarks)
+                    }
                     supaSeenStoryIds.value = bundle.seenStoryIds
                     supaLikedCommentIds.value = bundle.likedCommentIds
                 }
@@ -5162,6 +5179,17 @@ class MomiViewModel(
                 cachedRawPosts.value = restoredPosts
                 supaPosts.update { current ->
                     if (current.isEmpty()) restoredPosts else current
+                }
+            }
+        }
+        AppearancePrefs.loadBookmarkedPostIds(context, currentUserId).let { cachedBookmarks ->
+            if (cachedBookmarks.isNotEmpty()) {
+                supaBookmarkedPostIds.update { existing ->
+                    val merged = (existing + cachedBookmarks).toMutableSet()
+                    pendingBookmarks.forEach { (postId, pair) ->
+                        if (pair.first) merged.add(postId) else merged.remove(postId)
+                    }
+                    merged
                 }
             }
         }
@@ -5410,5 +5438,29 @@ internal object ProfileLocalCacheCodec {
             return true
         }
         return false
+    }
+
+    fun serializeBookmarkedIdsJson(ids: Set<String>): String {
+        val arr = JSONArray()
+        ids.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+            .forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    fun parseBookmarkedIdsJson(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i).trim()
+                    if (id.isNotBlank() && id != "null") add(id)
+                }
+            }
+        }.getOrDefault(emptySet())
     }
 }

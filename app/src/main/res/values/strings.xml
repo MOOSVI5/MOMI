@@ -58,5 +58,12 @@
     <string name="theme_mode_dark">Dark</string>
     <string name="theme_switch_cd">Switch application theme between light, dark, and auto</string>
     <string name="theme_quick_toggle_cd">Switch between light and dark mode</string>
+    <string name="profile_tab_posts">Posts</string>
+    <string name="profile_tab_clips">Clips</string>
+    <string name="profile_tab_saved">Saved</string>
+    <string name="action_save_post">Save post</string>
+    <string name="action_remove_bookmark">Remove from Saved</string>
+    <string name="saved_empty_title">Nothing saved yet</string>
+    <string name="saved_empty_subtitle">Tap the bookmark button on any feed, clip, or discovery card to save it here.</string>
 </resources>
 
