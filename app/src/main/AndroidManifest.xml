@@ -44,12 +44,12 @@
 
                 <data
                     android:scheme="https"
-                    android:host="syali6512.github.io"
-                    android:pathPrefix="/Momilite" />
+                    android:host="moosvi5.github.io"
+                    android:pathPrefix="/MOMI" />
                 <data
                     android:scheme="http"
-                    android:host="syali6512.github.io"
-                    android:pathPrefix="/Momilite" />
+                    android:host="moosvi5.github.io"
+                    android:pathPrefix="/MOMI" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

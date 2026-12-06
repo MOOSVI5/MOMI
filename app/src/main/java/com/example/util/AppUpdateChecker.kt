@@ -33,9 +33,9 @@ data class AppUpdateCheckResult(
 )
 
 object AppUpdateChecker {
-    private const val LATEST_RELEASE_API = "https://api.github.com/repos/syali6512/Momilite/releases/latest"
-    private const val RELEASES_FALLBACK_URL = "https://github.com/syali6512/Momilite/releases/latest"
-    private const val LATEST_APK_FALLBACK_URL = "https://github.com/syali6512/Momilite/releases/latest/download/Momi-latest.apk"
+    private const val LATEST_RELEASE_API = "https://api.github.com/repos/moosvi5/MOMI/releases/latest"
+    private const val RELEASES_FALLBACK_URL = "https://github.com/moosvi5/MOMI/releases/latest"
+    private const val LATEST_APK_FALLBACK_URL = "https://github.com/moosvi5/MOMI/releases/latest/download/Momi-latest.apk"
     private const val PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=${BuildConfig.APPLICATION_ID}"
 
     private val client by lazy {

@@ -2362,6 +2362,131 @@ class MomiSupabaseClient(
         return Result.success("Synced $totalUpserted records to Supabase (${health.latencyMs} ms)!")
     }
 
+    suspend fun fetchFastStartupFeed(currentUserId: String = ""): Result<SupabaseFeedBundle> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) {
+            return@withContext Result.failure(IllegalStateException("Supabase is not configured yet."))
+        }
+        val sessionSnapshot = activeSession
+        if (currentUserId.isNotBlank() && sessionSnapshot != null) {
+            val freshToken = ensureFreshAccessToken()
+            if (freshToken.isNullOrBlank()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Refreshing Supabase session — cached feed & profile preserved.")
+                )
+            }
+        }
+        runCatching {
+            val storyCutoffIso = MomiSupabaseSchema.formatTimestampIso(
+                Timestamp(Date(System.currentTimeMillis() - MomiSupabaseSchema.STORY_TTL_MS))
+            )
+            val encStoryCutoff = URLEncoder.encode(storyCutoffIso, "UTF-8")
+            val uid = currentUserId.trim()
+            val encUid = if (uid.isNotEmpty()) URLEncoder.encode(uid, "UTF-8") else ""
+
+            val failedTables = mutableSetOf<String>()
+            lateinit var profilesRes: FetchJsonResult
+            lateinit var postsRes: FetchJsonResult
+            lateinit var storiesRes: FetchJsonResult
+            lateinit var liveRes: FetchJsonResult
+            lateinit var showcaseRes: FetchJsonResult
+            lateinit var interRes: FetchJsonResult
+            coroutineScope {
+                val pDef = async {
+                    fetchJsonArrayWithStatus("$baseUrl/rest/v1/profiles?select=*&limit=50", strict = false)
+                }
+                val postsDef = async {
+                    fetchJsonArrayWithStatus("$baseUrl/rest/v1/posts?select=*&order=created_at.desc&limit=15", strict = false)
+                }
+                val storiesDef = async {
+                    fetchJsonArrayWithStatus("$baseUrl/rest/v1/stories?select=*&created_at=gte.$encStoryCutoff&order=created_at.desc&limit=25", strict = false)
+                }
+                val liveDef = async {
+                    fetchJsonArrayWithStatus("$baseUrl/rest/v1/live_streams?select=*&is_live=eq.true&order=updated_at.desc&limit=15", strict = false)
+                }
+                val showcaseDef = async {
+                    fetchJsonArrayWithStatus("$baseUrl/rest/v1/showcase_accounts?select=*&limit=30", strict = false)
+                }
+                val interDef = if (uid.isNotEmpty()) {
+                    async {
+                        fetchJsonArrayWithStatus("$baseUrl/rest/v1/user_interactions?select=*&user_id=eq.$encUid&limit=200", strict = false)
+                    }
+                } else {
+                    null
+                }
+                profilesRes = pDef.await()
+                postsRes = postsDef.await()
+                storiesRes = storiesDef.await()
+                liveRes = liveDef.await()
+                showcaseRes = showcaseDef.await()
+                interRes = interDef?.await() ?: FetchJsonResult(JSONArray(), succeeded = true)
+            }
+
+            if (!profilesRes.succeeded) failedTables.add("profiles")
+            if (!postsRes.succeeded) failedTables.add("posts")
+            if (!storiesRes.succeeded) failedTables.add("stories")
+            if (!liveRes.succeeded) failedTables.add("live_streams")
+            if (!showcaseRes.succeeded) failedTables.add("showcase_accounts")
+            if (!interRes.succeeded) failedTables.add("user_interactions")
+
+            if (!postsRes.succeeded && !profilesRes.succeeded) {
+                error("Fast startup feed sync unavailable right now.")
+            }
+
+            val parsedProfiles = parseProfiles(profilesRes.array).toMutableList()
+            if (uid.isNotEmpty() && parsedProfiles.none { it.userId == uid }) {
+                val own = fetchProfileByUserId(uid)
+                    ?: activeSession?.email?.takeIf { it.isNotBlank() }?.let { fetchProfileByEmail(it) }
+                    ?: activeSession?.phone?.takeIf { it.isNotBlank() }?.let { fetchProfileByPhone(it) }
+                own?.let { parsedProfiles.add(0, it) }
+            }
+
+            val likedP = mutableSetOf<String>()
+            val viewedP = mutableSetOf<String>()
+            val bookmarkedP = mutableSetOf<String>()
+            val seenS = mutableSetOf<String>()
+            val likedC = mutableSetOf<String>()
+            val likersMap = linkedMapOf<String, LinkedHashSet<String>>()
+            val viewersMap = linkedMapOf<String, LinkedHashSet<String>>()
+            if (uid.isNotEmpty()) {
+                for (i in 0 until interRes.array.length()) {
+                    val o = interRes.array.optJSONObject(i) ?: continue
+                    val tType = o.optString("target_type")
+                    val tId = o.optString("target_id")
+                    if (tId.isBlank()) continue
+                    when (tType) {
+                        "LIKED_POST" -> {
+                            likedP.add(tId)
+                            likersMap.getOrPut(tId) { LinkedHashSet() }.add(uid)
+                        }
+                        "VIEWED_POST" -> {
+                            viewedP.add(tId)
+                            viewersMap.getOrPut(tId) { LinkedHashSet() }.add(uid)
+                        }
+                        "BOOKMARK" -> bookmarkedP.add(tId)
+                        "SEEN_STORY" -> seenS.add(tId)
+                        "LIKED_COMMENT" -> likedC.add(tId)
+                    }
+                }
+            }
+
+            SupabaseFeedBundle(
+                profiles = parsedProfiles,
+                posts = parsePosts(postsRes.array),
+                stories = parseStories(storiesRes.array),
+                liveStreams = parseLiveStreams(liveRes.array),
+                showcaseAccounts = parseShowcaseAccounts(showcaseRes.array),
+                likedPostIds = likedP,
+                viewedPostIds = viewedP,
+                bookmarkedPostIds = bookmarkedP,
+                seenStoryIds = seenS,
+                likedCommentIds = likedC,
+                postLikersByPostId = likersMap.mapValues { it.value.toList() },
+                postViewersByPostId = viewersMap.mapValues { it.value.toList() },
+                failedTables = failedTables.toSet()
+            )
+        }
+    }
+
     suspend fun fetchFeedBundle(currentUserId: String = ""): Result<SupabaseFeedBundle> = withContext(Dispatchers.IO) {
         if (!isConfigured()) {
             return@withContext Result.failure(IllegalStateException("Supabase is not configured yet."))

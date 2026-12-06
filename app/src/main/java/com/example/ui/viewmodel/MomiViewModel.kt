@@ -44,6 +44,7 @@ import com.example.data.model.sortFeedWithBoostPriority
 import com.example.data.supabase.MomiSupabaseClient
 import com.example.data.supabase.MomiSupabaseSchema
 import com.example.data.supabase.SupabaseAuthSession
+import com.example.data.supabase.SupabaseFeedBundle
 import com.example.data.supabase.SupabasePrimaryBackend
 import com.example.data.supabase.SupabaseRealtimeClient
 import com.example.data.supabase.SupabaseRealtimeConnectionState
@@ -286,13 +287,7 @@ class MomiViewModel(
         }
         viewModelScope.launch(vmExceptionHandler) {
             if (supabaseClient.isConfigured()) {
-                // Ensure session JWT is fresh before opening Realtime WebSocket on cold start
-                withContext(Dispatchers.IO) {
-                    supabaseClient.ensureFreshAccessToken()
-                }
-                // Register Realtime DB listeners immediately on login without waiting for HTTP seed/fetch
-                registerDatabaseListenersOnLogin(MomiSupabaseClient.activeSession)
-
+                // Start fast-path feed fetch immediately without blocking behind token/profile roundtrips
                 launch(vmExceptionHandler) {
                     refreshFromSupabase(forceEnsureProfile = true)
                     refreshPkrPaymentConfig()
@@ -303,6 +298,14 @@ class MomiViewModel(
                         }
                         refreshAdminCreditControlData()
                     }
+                }
+
+                // Ensure session JWT is fresh and register Realtime DB listeners in parallel
+                launch(vmExceptionHandler) {
+                    withContext(Dispatchers.IO) {
+                        supabaseClient.ensureFreshAccessToken()
+                    }
+                    registerDatabaseListenersOnLogin(MomiSupabaseClient.activeSession)
                 }
 
                 launch {
@@ -4899,6 +4902,175 @@ class MomiViewModel(
     @Volatile private var isSupabaseSyncInFlight = false
     @Volatile private var pendingResyncRequested = false
 
+    private fun applyBundleProfilesAndCoreFeed(bundle: SupabaseFeedBundle) {
+        val failed = bundle.failedTables
+        val nowMs = System.currentTimeMillis()
+        pendingLikes.entries.removeIf { it.value.second <= nowMs }
+        pendingBookmarks.entries.removeIf { it.value.second <= nowMs }
+        pendingFollowStates.entries.removeIf { it.value.second <= nowMs }
+        pendingMinViews.entries.removeIf { it.value.second <= nowMs }
+        pendingMinLikes.entries.removeIf { it.value.second <= nowMs }
+        pendingCreatedPosts.entries.removeIf { it.value.second <= nowMs }
+        pendingCreatedStories.entries.removeIf { it.value.second <= nowMs }
+        pendingDeletedPostIds.entries.removeIf { it.value <= nowMs }
+        pendingDeletedCommentIds.entries.removeIf { it.value <= nowMs }
+        pendingCommentCountOverrides.entries.removeIf { it.value.second <= nowMs }
+        if ((pendingProfileOverride?.second ?: 0L) <= nowMs) {
+            pendingProfileOverride = null
+        }
+
+        if (bundle.profiles.isNotEmpty()) {
+            val prevLocalOwn = cachedProfile.value ?: supaProfiles.value.firstOrNull { it.userId == currentUserId }
+            val overrideProf = pendingProfileOverride?.first
+            val cleanEmail = initialEmail?.trim()?.takeIf { it.isNotBlank() }
+            val cleanPhone = MomiSupabaseSchema.normalizePhoneE164(initialPhone).takeIf { it.isNotBlank() }
+            val mergedProfiles = if (overrideProf != null) {
+                listOf(overrideProf) + bundle.profiles.filterNot { it.userId == overrideProf.userId }
+            } else {
+                bundle.profiles.map { prof ->
+                    val isOwn = prof.userId == currentUserId ||
+                        (cleanEmail != null && prof.email.equals(cleanEmail, ignoreCase = true)) ||
+                        (cleanPhone != null && MomiSupabaseSchema.normalizePhoneE164(prof.phone) == cleanPhone)
+                    if (isOwn) {
+                        ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+                            remote = prof,
+                            previousLocal = prevLocalOwn,
+                            fallbackAvatarUrl = initialAvatarUrl,
+                            cleanEmail = cleanEmail,
+                            cleanPhone = cleanPhone,
+                            avatarExplicitlyRemoved = avatarExplicitlyRemoved
+                        )
+                    } else {
+                        val prevOther = supaProfiles.value.firstOrNull { it.userId == prof.userId }
+                        ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+                            remote = prof,
+                            previousLocal = prevOther,
+                            fallbackAvatarUrl = null,
+                            cleanEmail = null,
+                            cleanPhone = null,
+                            avatarExplicitlyRemoved = false
+                        )
+                    }
+                }
+            }
+            val distinctProfiles = mergedProfiles.distinctBy { it.userId }
+            supaProfiles.value = distinctProfiles
+            cachedProfiles.value = distinctProfiles
+            val ownRemote = distinctProfiles.firstOrNull { it.userId == currentUserId }
+                ?: if (cleanEmail != null) distinctProfiles.firstOrNull { it.email.equals(cleanEmail, ignoreCase = true) } else null
+                ?: if (cleanPhone != null) distinctProfiles.firstOrNull { MomiSupabaseSchema.normalizePhoneE164(it.phone) == cleanPhone } else null
+            if (ownRemote != null) {
+                val hydratedOwn = ProfileLocalCacheCodec.mergeRemoteProfilePreservingDp(
+                    remote = ownRemote,
+                    previousLocal = prevLocalOwn,
+                    fallbackAvatarUrl = initialAvatarUrl,
+                    cleanEmail = cleanEmail,
+                    cleanPhone = cleanPhone,
+                    avatarExplicitlyRemoved = avatarExplicitlyRemoved
+                )
+                cachedProfile.value = hydratedOwn
+                cachedAppContext?.let { ctx ->
+                    viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+                        val profJson = serializeProfileToJson(hydratedOwn)
+                        if (profJson != lastSavedProfileJson) {
+                            AppearancePrefs.saveCachedProfileJson(ctx, currentUserId, profJson)
+                            lastSavedProfileJson = profJson
+                        }
+                    }
+                }
+            }
+        }
+
+        val existingFeedPosts = supaPosts.value.ifEmpty { cachedRawPosts.value }
+        val preserveExistingPosts = ProfileLocalCacheCodec.shouldPreserveCachedPostsOnSync(
+            incomingPosts = bundle.posts,
+            incomingProfiles = bundle.profiles,
+            failedTables = failed,
+            existingPosts = existingFeedPosts
+        )
+        if (!preserveExistingPosts) {
+            val mergedPosts = buildList {
+                val serverIds = bundle.posts.map { it.id }.toSet()
+                pendingCreatedPosts.values.forEach { (pendingPost, _) ->
+                    if (pendingPost.id !in serverIds && !pendingDeletedPostIds.containsKey(pendingPost.id)) {
+                        add(pendingPost)
+                    }
+                }
+                bundle.posts.forEach { post ->
+                    if (!pendingDeletedPostIds.containsKey(post.id)) {
+                        val minV = pendingMinViews[post.id]?.first ?: 0L
+                        val minL = pendingMinLikes[post.id]?.first ?: 0L
+                        val overrideC = pendingCommentCountOverrides[post.id]?.first
+                        add(
+                            post.copy(
+                                viewsCount = maxOf(post.viewsCount, minV),
+                                likesCount = maxOf(post.likesCount, minL),
+                                commentsCount = overrideC ?: post.commentsCount
+                            )
+                        )
+                    }
+                }
+            }.distinctBy { it.id }
+            supaPosts.value = mergedPosts
+            cachedRawPosts.value = mergedPosts
+            cachedAppContext?.let { ctx ->
+                if (mergedPosts.isNotEmpty()) {
+                    val top25 = mergedPosts.take(25)
+                    val sig = top25.joinToString("|") {
+                        "${it.id}:${it.likesCount}:${it.commentsCount}:${it.viewsCount}:${it.caption.hashCode()}"
+                    }
+                    if (sig != lastSavedFeedPostsSig) {
+                        lastSavedFeedPostsSig = sig
+                        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+                            AppearancePrefs.saveCachedFeedPostsJson(ctx, serializePostsToJson(top25))
+                        }
+                    }
+                }
+            }
+        }
+
+        if ("stories" !in failed) {
+            val cutoffStoryMs = nowMs - MomiSupabaseSchema.STORY_TTL_MS
+            val validServerStories = bundle.stories.filter { story ->
+                val createdMs = story.createdAt?.toDate()?.time
+                createdMs == null || createdMs >= cutoffStoryMs
+            }
+            val serverStoryIds = validServerStories.map { it.id }.toSet()
+            val validStories = buildList {
+                pendingCreatedStories.values.forEach { (pendingStory, _) ->
+                    if (pendingStory.id !in serverStoryIds) {
+                        add(pendingStory)
+                    }
+                }
+                addAll(validServerStories)
+            }.distinctBy { it.id }
+            supaStories.value = validStories
+            cachedStories.value = validStories
+        }
+        if ("live_streams" !in failed) {
+            val distinctStreams = bundle.liveStreams.distinctBy { it.id }
+            supaLiveStreams.value = distinctStreams
+            cachedLiveStreams.value = distinctStreams
+        }
+        if ("showcase_accounts" !in failed) {
+            supaShowcaseAccounts.value = bundle.showcaseAccounts
+        }
+        if ("user_interactions" !in failed) {
+            val nextBookmarks = bundle.bookmarkedPostIds.toMutableSet()
+            pendingBookmarks.forEach { (postId, pair) ->
+                if (pair.first) nextBookmarks.add(postId) else nextBookmarks.remove(postId)
+            }
+            supaBookmarkedPostIds.value = nextBookmarks
+            cachedAppContext?.let { appCtx ->
+                viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+                    AppearancePrefs.saveBookmarkedPostIds(appCtx, currentUserId, nextBookmarks)
+                }
+            }
+            supaSeenStoryIds.value = bundle.seenStoryIds
+            supaLikedCommentIds.value = bundle.likedCommentIds
+        }
+    }
+
     private suspend fun refreshFromSupabase(forceEnsureProfile: Boolean = false) {
         if (!supabaseClient.isConfigured()) return
         if (isSupabaseSyncInFlight) {
@@ -4907,6 +5079,20 @@ class MomiViewModel(
         }
         isSupabaseSyncInFlight = true
         try {
+            if (!supaHasLoadedFeed.value) {
+                supabaseClient.fetchFastStartupFeed(currentUserId).onSuccess { fastBundle ->
+                    applyBundleProfilesAndCoreFeed(fastBundle)
+                    val fastLikes = fastBundle.likedPostIds.toMutableSet()
+                    pendingLikes.forEach { (postId, pair) ->
+                        if (pair.first) fastLikes.add(postId) else fastLikes.remove(postId)
+                    }
+                    if (fastLikes.isNotEmpty() || supaLikedPostIds.value.isEmpty()) {
+                        supaLikedPostIds.value = fastLikes
+                    }
+                }
+                // Release cold-start skeleton immediately after fast startup pass (even on offline/timeout)
+                supaHasLoadedFeed.value = true
+            }
             var attempts = 0
             var shouldEnsure = forceEnsureProfile
             do {
@@ -4927,8 +5113,8 @@ class MomiViewModel(
                     shouldEnsure = false
                 }
                 supabaseClient.fetchFeedBundle(currentUserId).onSuccess { bundle ->
-                val failed = bundle.failedTables
-                val nowMs = System.currentTimeMillis()
+                    val failed = bundle.failedTables
+                    val nowMs = System.currentTimeMillis()
                 pendingLikes.entries.removeIf { it.value.second <= nowMs }
                 pendingBookmarks.entries.removeIf { it.value.second <= nowMs }
                 pendingFollowStates.entries.removeIf { it.value.second <= nowMs }
@@ -5191,17 +5377,6 @@ class MomiViewModel(
                     supaCreditTransactions.value = bundle.transactions
                     cachedCreditTransactions.value = bundle.transactions
                 }
-                supabaseClient.fetchPkrPaymentConfig()?.let { remoteCfg ->
-                    _pkrPaymentConfig.value = remoteCfg
-                    cachedAppContext?.let { ctx ->
-                        withContext(Dispatchers.IO) {
-                            AppearancePrefs.savePkrPaymentConfig(ctx, remoteCfg)
-                        }
-                    }
-                }
-                if (isOwnerAccount) {
-                    refreshAdminCreditControlData()
-                }
                 bundle.monetizationConfig?.let {
                     supaMonetizationConfig.value = it
                     cachedMonetizationConfig.value = it
@@ -5221,7 +5396,20 @@ class MomiViewModel(
                         }
                     }
                 }
-                    supaHasLoadedFeed.value = true
+                supaHasLoadedFeed.value = true
+                viewModelScope.launch(vmExceptionHandler) {
+                    supabaseClient.fetchPkrPaymentConfig()?.let { remoteCfg ->
+                        _pkrPaymentConfig.value = remoteCfg
+                        cachedAppContext?.let { ctx ->
+                            withContext(Dispatchers.IO) {
+                                AppearancePrefs.savePkrPaymentConfig(ctx, remoteCfg)
+                            }
+                        }
+                    }
+                    if (isOwnerAccount) {
+                        refreshAdminCreditControlData()
+                    }
+                }
                 }
             } while (pendingResyncRequested && attempts < 2)
         } finally {

@@ -9,9 +9,9 @@ sealed class MomiDeepLink {
 }
 
 object MomiLinks {
-    const val WEB_APP_URL = "https://syali6512.github.io/Momilite/"
-    const val ANDROID_APK_URL = "https://github.com/syali6512/Momilite/releases/latest/download/Momi-latest.apk"
-    const val ANDROID_RELEASES_URL = "https://github.com/syali6512/Momilite/releases/latest"
+    const val WEB_APP_URL = "https://moosvi5.github.io/MOMI/"
+    const val ANDROID_APK_URL = "https://github.com/moosvi5/MOMI/releases/latest/download/Momi-latest.apk"
+    const val ANDROID_RELEASES_URL = "https://github.com/moosvi5/MOMI/releases/latest"
 
     private val SAFE_ID_REGEX = Regex("^[a-zA-Z0-9._-]{1,128}$")
 

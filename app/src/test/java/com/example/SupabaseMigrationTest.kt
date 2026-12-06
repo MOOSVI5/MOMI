@@ -1015,7 +1015,7 @@ class SupabaseMigrationTest {
     }
 
     @Test
-    fun appVersionMatchesConfigAndUpdateUrlsPointToMomilite() {
+    fun appVersionMatchesConfigAndUpdateUrlsPointToMomiRepo() {
         assertNull(
             com.example.util.AppUpdateChecker.evaluateSupabaseConfigUpdate(
                 config = com.example.data.model.AdMonetizationConfig(latestVersionName = "2.3"),
@@ -1027,12 +1027,12 @@ class SupabaseMigrationTest {
             isPlayStoreInstall = false
         )
         assertNotNull(futureUpdate)
-        assertTrue(futureUpdate!!.downloadUrl.contains("syali6512/Momilite"))
-        assertTrue(com.example.util.MomiLinks.ANDROID_APK_URL.contains("syali6512/Momilite"))
+        assertTrue(futureUpdate!!.downloadUrl.contains("moosvi5/MOMI"))
+        assertTrue(com.example.util.MomiLinks.ANDROID_APK_URL.contains("moosvi5/MOMI"))
     }
 
     @Test
-    fun videoAspectRatioAndMomiliteLinkFormattingWork() {
+    fun videoAspectRatioAndMomiLinkFormattingWork() {
         val videoSquare = Post(mediaType = "VIDEO", aspectRatio = "1:1")
         val videoWide = Post(mediaType = "VIDEO", aspectRatio = "16:9")
         val videoTall = Post(mediaType = "VIDEO", aspectRatio = "9:16")
@@ -1056,11 +1056,11 @@ class SupabaseMigrationTest {
             )
         )
         assertEquals(
-            "https://syali6512.github.io/Momilite/?post=post_abc_123",
+            "https://moosvi5.github.io/MOMI/?post=post_abc_123",
             com.example.util.MomiLinks.buildPostShareUrl("post_abc_123")
         )
         assertEquals(
-            "https://syali6512.github.io/Momilite/?user=aria.studio",
+            "https://moosvi5.github.io/MOMI/?user=aria.studio",
             com.example.util.MomiLinks.buildProfileShareUrl("@aria.studio")
         )
     }

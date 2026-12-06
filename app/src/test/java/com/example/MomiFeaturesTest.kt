@@ -105,22 +105,22 @@ class MomiFeaturesTest {
     @Test
     fun momiLinks_builds_and_parses_canonical_post_and_profile_deep_links() {
         val postUrl = MomiLinks.buildPostShareUrl("post_abc_123")
-        assertEquals("https://syali6512.github.io/Momilite/?post=post_abc_123", postUrl)
+        assertEquals("https://moosvi5.github.io/MOMI/?post=post_abc_123", postUrl)
 
         val parsedPost = MomiLinks.parseDeepLink(Uri.parse(postUrl))
         assertEquals(MomiDeepLink.PostTarget("post_abc_123"), parsedPost)
 
-        val parsedHashPost = MomiLinks.parseDeepLink(Uri.parse("https://syali6512.github.io/Momilite/#post-post_xyz_9"))
+        val parsedHashPost = MomiLinks.parseDeepLink(Uri.parse("https://moosvi5.github.io/MOMI/#post-post_xyz_9"))
         assertEquals(MomiDeepLink.PostTarget("post_xyz_9"), parsedHashPost)
 
-        val parsedLegacyPost = MomiLinks.parseDeepLink(Uri.parse("https://moosvi5.github.io/MOMI/?post=post_legacy_1"))
-        assertEquals(MomiDeepLink.PostTarget("post_legacy_1"), parsedLegacyPost)
+        val parsedForkPost = MomiLinks.parseDeepLink(Uri.parse("https://syali6512.github.io/Momilite/?post=post_legacy_1"))
+        assertEquals(MomiDeepLink.PostTarget("post_legacy_1"), parsedForkPost)
 
         val parsedSchemePost = MomiLinks.parseDeepLink(Uri.parse("momi://post/post_777"))
         assertEquals(MomiDeepLink.PostTarget("post_777"), parsedSchemePost)
 
         val profileUrl = MomiLinks.buildProfileShareUrl("@aria.studio")
-        assertEquals("https://syali6512.github.io/Momilite/?user=aria.studio", profileUrl)
+        assertEquals("https://moosvi5.github.io/MOMI/?user=aria.studio", profileUrl)
         assertEquals(MomiDeepLink.UserTarget("aria.studio"), MomiLinks.parseDeepLink(Uri.parse(profileUrl)))
 
         val shareBody = MomiLinks.buildPostShareText(
