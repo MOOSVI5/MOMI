@@ -341,9 +341,9 @@ class MomiViewModel(
                         val intervalMs = if (
                             realtimeClient.connectionState.value.state == SupabaseRealtimeConnectionState.CONNECTED
                         ) {
-                            15_000L
+                            120_000L
                         } else {
-                            5_000L
+                            30_000L
                         }
                         delay(intervalMs)
                         refreshFromSupabase(forceEnsureProfile = false)
@@ -405,7 +405,14 @@ class MomiViewModel(
         if (!supabaseClient.isConfigured()) return
         realtimeClient.ensureConnected(viewModelScope)
         val nowMs = System.currentTimeMillis()
-        if (nowMs - lastAppResumeSyncMs < 2_000L) return
+        val resumeCooldownMs = if (
+            realtimeClient.connectionState.value.state == SupabaseRealtimeConnectionState.CONNECTED
+        ) {
+            20_000L
+        } else {
+            5_000L
+        }
+        if (nowMs - lastAppResumeSyncMs < resumeCooldownMs) return
         lastAppResumeSyncMs = nowMs
         viewModelScope.launch(vmExceptionHandler) {
             refreshFromSupabase(forceEnsureProfile = false)

@@ -1055,10 +1055,12 @@ $$;
 -- 4.5 Momi Arcade Stake Escrow, Refund & Automatic Admin Commission Settlement
 -- ----------------------------------------------------------------------------
 -- 5. Supabase Storage Buckets & RLS Policies (Replaces Base64 Media Chunks)
+-- Note: On Supabase Pro plans, also raise Storage -> Settings -> Global file size limit
+-- to match 2 GB (2147483648 bytes). On Free plans (50 MB cap), Momi auto-fits clips < 46 MB.
 -- ----------------------------------------------------------------------------
 INSERT INTO storage.buckets (id, name, public, file_size_limit)
 VALUES
-  ('momi-media', 'momi-media', true, 52428800),
+  ('momi-media', 'momi-media', true, 104857600),
   ('momi-avatars', 'momi-avatars', true, 20971520),
   ('momi-videos', 'momi-videos', true, 2147483648)
 ON CONFLICT (id) DO UPDATE

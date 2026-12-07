@@ -1064,4 +1064,33 @@ class SupabaseMigrationTest {
             com.example.util.MomiLinks.buildProfileShareUrl("@aria.studio")
         )
     }
+
+    @Test
+    fun adaptiveVideoCompressionFitsBelowFreeTierLimitAndRetries413() {
+        val video114s = com.example.util.VideoSourceMetadata(
+            widthPx = 1080,
+            heightPx = 1920,
+            rotationDegrees = 0,
+            frameRateFps = 30f,
+            bitrateBps = 4_200_000L,
+            durationMs = 114_000L,
+            mimeType = "video/avc",
+            fileSizeBytes = 59_873_689L, // ~57.1 MB
+            fileExtension = "mp4"
+        )
+        val est114s = com.example.util.MediaAssets.estimateVideoOptimization(video114s)
+        assertTrue(est114s.willTranscode)
+        assertEquals(720, est114s.targetWidthPx)
+        assertEquals(1280, est114s.targetHeightPx)
+        assertTrue(est114s.estimatedOutputBytes < com.example.util.MediaAssets.SAFE_FREE_TIER_UPLOAD_BYTES)
+
+        val retryPlan = com.example.util.MediaAssets.computeVideoNormalizationPlan(
+            meta = video114s,
+            maxTargetBytes = com.example.util.MediaAssets.SAFE_RETRY_UPLOAD_BYTES
+        )
+        assertTrue(retryPlan.shouldTranscode)
+        assertTrue(retryPlan.targetShortEdgePx <= 720)
+        assertTrue(retryPlan.targetBitrateBps < com.example.util.MediaAssets.NORMALIZED_DEFAULT_VIDEO_BITRATE)
+    }
 }
+

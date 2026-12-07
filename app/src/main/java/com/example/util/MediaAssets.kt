@@ -134,6 +134,8 @@ object MediaAssets {
     const val NORMALIZED_LONG_VIDEO_BITRATE = 2_400_000
     const val MAX_PASSTHROUGH_BITRATE = 8_000_000L
     const val MAX_NORMALIZED_UPLOAD_BYTES = 1_900_000_000L
+    const val SAFE_FREE_TIER_UPLOAD_BYTES = 46_000_000L
+    const val SAFE_RETRY_UPLOAD_BYTES = 44_000_000L
     private const val INLINE_MAX_RAW_BYTES = 340_000L
     private const val CHUNK_SLICE_RAW_BYTES = 340_000
     private const val MAX_VIDEO_CHUNKS = 24
@@ -764,17 +766,58 @@ object MediaAssets {
         }.getOrNull()
     }
 
-    internal fun computeVideoNormalizationPlan(meta: VideoSourceMetadata): VideoNormalizationPlan {
+    internal fun computeVideoNormalizationPlan(
+        meta: VideoSourceMetadata,
+        maxTargetBytes: Long? = null,
+        effectiveDurationMs: Long = meta.durationMs
+    ): VideoNormalizationPlan {
         val orientedW = meta.orientedWidthPx
         val orientedH = meta.orientedHeightPx
         val shortEdge = meta.shortEdgePx
-        val targetShort = if (shortEdge > 0) {
-            ((minOf(shortEdge, NORMALIZED_MAX_SHORT_EDGE_PX) / 2) * 2).coerceAtLeast(240)
+        val resolvedDurationMs = effectiveDurationMs.coerceAtLeast(0L).let {
+            if (it > 0L) it else meta.durationMs.coerceAtLeast(0L)
+        }
+        val baseBitrate = when {
+            maxTargetBytes == null && resolvedDurationMs > 1_800_000L -> NORMALIZED_LONG_VIDEO_BITRATE
+            shortEdge in 1..480 -> 2_200_000
+            else -> NORMALIZED_DEFAULT_VIDEO_BITRATE
+        }
+        val budgetBytes = when {
+            maxTargetBytes != null -> maxTargetBytes
+            resolvedDurationMs in 1L..1_800_000L -> SAFE_FREE_TIER_UPLOAD_BYTES
+            else -> null
+        }
+        val estimatedDefaultBytes = if (resolvedDurationMs > 0L) {
+            (((baseBitrate.toLong() + 128_000L) * (resolvedDurationMs / 1000.0)) / 8.0 * 1.01).toLong()
         } else {
-            NORMALIZED_MAX_SHORT_EDGE_PX
+            meta.fileSizeBytes
+        }
+        val exceedsBudget = budgetBytes != null && (
+            estimatedDefaultBytes > budgetBytes ||
+                (meta.fileSizeBytes > budgetBytes && (resolvedDurationMs <= 0L || estimatedDefaultBytes > budgetBytes * 0.92))
+            )
+
+        val targetBitrate = if (exceedsBudget && budgetBytes != null && resolvedDurationMs > 0L) {
+            val durationSec = (resolvedDurationMs / 1000.0).coerceAtLeast(1.0)
+            val budgetedTotalBps = ((budgetBytes.toDouble() * 8.0) / durationSec * 0.92).toLong()
+            (budgetedTotalBps - 128_000L).coerceIn(450_000L, baseBitrate.toLong()).toInt()
+        } else {
+            baseBitrate
+        }
+
+        val adaptiveShortCap = when {
+            exceedsBudget && targetBitrate < 700_000 -> 480
+            exceedsBudget && targetBitrate < 1_200_000 -> 540
+            exceedsBudget && targetBitrate < 3_400_000 -> 720
+            else -> NORMALIZED_MAX_SHORT_EDGE_PX
+        }
+        val targetShort = if (shortEdge > 0) {
+            ((minOf(shortEdge, adaptiveShortCap) / 2) * 2).coerceAtLeast(240)
+        } else {
+            adaptiveShortCap
         }
         val targetOutputHeight = when {
-            orientedW <= 0 || orientedH <= 0 -> NORMALIZED_MAX_SHORT_EDGE_PX
+            orientedW <= 0 || orientedH <= 0 -> targetShort
             orientedW >= orientedH -> targetShort
             else -> {
                 val scaledH = ((targetShort.toDouble() * orientedH.toDouble()) / orientedW.toDouble()).toInt()
@@ -782,7 +825,7 @@ object MediaAssets {
             }
         }
 
-        val needsResolutionScale = shortEdge > NORMALIZED_MAX_SHORT_EDGE_PX ||
+        val needsResolutionScale = shortEdge > adaptiveShortCap ||
             (orientedW > 0 && orientedW % 2 != 0) ||
             (orientedH > 0 && orientedH % 2 != 0)
         val needsFrameRateCap = meta.frameRateFps > (NORMALIZED_TARGET_FPS + 0.5f)
@@ -792,14 +835,11 @@ object MediaAssets {
             (cleanExt.isBlank() || cleanExt == "mp4")
         val needsCodecOrBitrateNormalization = !isCompliantCodec ||
             meta.bitrateBps > MAX_PASSTHROUGH_BITRATE ||
-            meta.fileSizeBytes > MAX_NORMALIZED_UPLOAD_BYTES
+            meta.fileSizeBytes > MAX_NORMALIZED_UPLOAD_BYTES ||
+            (budgetBytes != null && meta.fileSizeBytes > budgetBytes) ||
+            (maxTargetBytes != null && meta.fileSizeBytes > maxTargetBytes)
 
         val shouldTranscode = needsResolutionScale || needsFrameRateCap || needsCodecOrBitrateNormalization
-        val targetBitrate = when {
-            meta.durationMs > 1_800_000L -> NORMALIZED_LONG_VIDEO_BITRATE
-            targetShort <= 480 -> 2_200_000
-            else -> NORMALIZED_DEFAULT_VIDEO_BITRATE
-        }
 
         return VideoNormalizationPlan(
             shouldTranscode = shouldTranscode,
@@ -830,12 +870,12 @@ object MediaAssets {
         meta: VideoSourceMetadata,
         effectiveDurationMs: Long = meta.durationMs
     ): VideoOptimizationEstimate {
-        val plan = computeVideoNormalizationPlan(meta)
-        val orientedW = meta.orientedWidthPx
-        val orientedH = meta.orientedHeightPx
         val resolvedDurationMs = effectiveDurationMs.coerceAtLeast(0L).let {
             if (it > 0L) it else meta.durationMs.coerceAtLeast(0L)
         }
+        val plan = computeVideoNormalizationPlan(meta, effectiveDurationMs = resolvedDurationMs)
+        val orientedW = meta.orientedWidthPx
+        val orientedH = meta.orientedHeightPx
 
         val targetW: Int
         val targetH: Int
@@ -1000,6 +1040,7 @@ object MediaAssets {
         context: Context,
         localVideoPath: String,
         filterTag: String = "NONE",
+        maxTargetBytes: Long? = null,
         onProgress: ((Float) -> Unit)? = null
     ): NormalizedVideoResult {
         val sourceFile = File(localVideoPath)
@@ -1014,7 +1055,7 @@ object MediaAssets {
         val sourceMeta = withContext(Dispatchers.IO) {
             extractVideoSourceMetadata(localVideoPath)
         }
-        val plan = computeVideoNormalizationPlan(sourceMeta)
+        val plan = computeVideoNormalizationPlan(sourceMeta, maxTargetBytes = maxTargetBytes)
         if (!plan.shouldTranscode && filterTag.equals("NONE", true)) {
             Log.d(
                 TAG,
@@ -1480,8 +1521,8 @@ object MediaAssets {
 
     suspend fun readCompressedImageBytes(
         localPath: String?,
-        maxDimPx: Int = 1280,
-        quality: Int = 82
+        maxDimPx: Int = 1080,
+        quality: Int = 80
     ): ByteArray? = withContext(Dispatchers.IO) {
         if (localPath.isNullOrBlank()) return@withContext null
         val file = File(localPath)
@@ -1494,10 +1535,30 @@ object MediaAssets {
             if (w <= 0 || h <= 0) return@runCatching file.readBytes().takeIf { it.size <= 3_500_000 }
             var sample = 1
             while ((w / sample) > maxDimPx || (h / sample) > maxDimPx) sample *= 2
-            val decoded = BitmapFactory.decodeFile(
+            var decoded = BitmapFactory.decodeFile(
                 localPath,
                 BitmapFactory.Options().apply { inSampleSize = sample }
             ) ?: return@runCatching file.readBytes().takeIf { it.size <= 3_500_000 }
+
+            val orientation = runCatching {
+                ExifInterface(localPath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            val rotationDegrees = when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (rotationDegrees != 0f) {
+                val matrix = Matrix().apply { postRotate(rotationDegrees) }
+                val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                if (rotated !== decoded) decoded.recycle()
+                decoded = rotated
+            }
+
             val scale = minOf(1f, maxDimPx.toFloat() / maxOf(decoded.width, decoded.height).toFloat())
             val finalBmp = if (scale < 0.99f) {
                 Bitmap.createScaledBitmap(

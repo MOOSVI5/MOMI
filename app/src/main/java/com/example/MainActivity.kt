@@ -137,6 +137,7 @@ import com.example.ui.theme.LumaTheme
 import com.example.ui.theme.ThemePreference
 import com.example.ui.viewmodel.MomiViewModel
 import com.example.util.AppUpdateChecker
+import com.example.util.MediaCacheProvider
 import com.example.util.MomiAlertNotifier
 import com.example.util.MomiDeepLink
 import com.example.util.MomiLinks
@@ -203,6 +204,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        runCatching { MediaCacheProvider.ensureCoilConfigured(applicationContext) }
         runCatching { MomiAlertNotifier.ensureChannel(this) }
         latestIncomingIntent.value = intent
 

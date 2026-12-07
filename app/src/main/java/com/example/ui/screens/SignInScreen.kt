@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Phone
@@ -33,8 +35,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,6 +47,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,7 +80,7 @@ import com.example.auth.onResendEmailOtpClicked
 import com.example.auth.onSendWhatsAppOtpClicked
 import com.example.auth.onVerifyEmailOtpClicked
 import com.example.auth.onVerifyWhatsAppOtpClicked
-import com.example.ui.components.ProminentThemeTogglePill
+import com.example.ui.components.ProminentThemeModeSelector
 import com.example.ui.theme.LocalMomiBrandGradient
 import com.example.ui.theme.LumaScriptFamily
 import com.example.ui.theme.ThemePreference
@@ -147,6 +152,7 @@ fun SignInScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
     ) {
+        var themeMenuExpanded by remember { mutableStateOf(false) }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -154,11 +160,44 @@ fun SignInScreen(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ProminentThemeTogglePill(
-                themePreference = themePreference,
-                onThemeChange = onThemeChange,
-                testTagName = "signin_theme_toggle_pill"
-            )
+            Box {
+                IconButton(
+                    onClick = { themeMenuExpanded = true },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("signin_theme_menu_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = stringResource(R.string.theme_switch_cd),
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                DropdownMenu(
+                    expanded = themeMenuExpanded,
+                    onDismissRequest = { themeMenuExpanded = false }
+                ) {
+                    Text(
+                        text = stringResource(R.string.theme_switcher_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(248.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("signin_menu_theme_switcher")
+                    ) {
+                        ProminentThemeModeSelector(
+                            themePreference = themePreference,
+                            onThemeChange = onThemeChange,
+                            compact = true
+                        )
+                    }
+                }
+            }
         }
 
         Card(

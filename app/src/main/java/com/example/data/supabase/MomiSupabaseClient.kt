@@ -1714,6 +1714,7 @@ class MomiSupabaseClient(
             val requestBuilder = Request.Builder()
                 .url("$baseUrl/storage/v1/object/$bucket/$safePath")
                 .header("x-upsert", "true")
+                .header("cache-control", "max-age=31536000")
                 .post(bytes.toRequestBody(mediaType))
             MomiSupabaseSchema.buildAuthHeaders(anonKey, bearerToken).forEach { (k, v) ->
                 requestBuilder.header(k, v)
@@ -1780,6 +1781,7 @@ class MomiSupabaseClient(
             val requestBuilder = Request.Builder()
                 .url("$baseUrl/storage/v1/object/$bucket/$safePath")
                 .header("x-upsert", "true")
+                .header("cache-control", "max-age=31536000")
                 .post(file.asRequestBody(mediaType))
             MomiSupabaseSchema.buildAuthHeaders(anonKey, bearerToken).forEach { (k, v) ->
                 requestBuilder.header(k, v)
@@ -1843,7 +1845,7 @@ class MomiSupabaseClient(
                 "bucketName" to bucket,
                 "objectName" to safePath,
                 "contentType" to contentType,
-                "cacheControl" to "3600"
+                "cacheControl" to "31536000"
             )
         )
 
@@ -2539,31 +2541,31 @@ class MomiSupabaseClient(
                     return res.array
                 }
 
-                val profilesDef = async { fetchTracked("profiles", "$baseUrl/rest/v1/profiles?select=*&limit=100", strict = true) }
-                val postsDef = async { fetchTracked("posts", "$baseUrl/rest/v1/posts?select=*&order=created_at.desc&limit=120", strict = true) }
-                val storiesDef = async { fetchTracked("stories", "$baseUrl/rest/v1/stories?select=*&created_at=gte.$encStoryCutoff&order=created_at.desc&limit=50") }
-                val productsDef = async { fetchTracked("market_products", "$baseUrl/rest/v1/market_products?select=*&order=created_at.desc&limit=80") }
-                val merchantsDef = async { fetchTracked("merchants", "$baseUrl/rest/v1/merchants?select=*&limit=80") }
-                val liveStreamsDef = async { fetchTracked("live_streams", "$baseUrl/rest/v1/live_streams?select=*&is_live=eq.true&order=updated_at.desc&limit=30") }
-                val followsDef = async { fetchTracked("follows", "$baseUrl/rest/v1/follows?select=*&limit=200") }
+                val profilesDef = async { fetchTracked("profiles", "$baseUrl/rest/v1/profiles?select=*&limit=60", strict = true) }
+                val postsDef = async { fetchTracked("posts", "$baseUrl/rest/v1/posts?select=*&order=created_at.desc&limit=45", strict = true) }
+                val storiesDef = async { fetchTracked("stories", "$baseUrl/rest/v1/stories?select=*&created_at=gte.$encStoryCutoff&order=created_at.desc&limit=30") }
+                val productsDef = async { fetchTracked("market_products", "$baseUrl/rest/v1/market_products?select=*&order=created_at.desc&limit=50") }
+                val merchantsDef = async { fetchTracked("merchants", "$baseUrl/rest/v1/merchants?select=*&limit=50") }
+                val liveStreamsDef = async { fetchTracked("live_streams", "$baseUrl/rest/v1/live_streams?select=*&is_live=eq.true&order=updated_at.desc&limit=20") }
+                val followsDef = async { fetchTracked("follows", "$baseUrl/rest/v1/follows?select=*&limit=120") }
                 val configDef = async { fetchTracked("app_config", "$baseUrl/rest/v1/app_config?select=*&id=eq.monetization&limit=1") }
-                val pagesDef = async { fetchTracked("pages", "$baseUrl/rest/v1/pages?select=*&order=created_at.desc&limit=60") }
-                val groupsDef = async { fetchTracked("groups", "$baseUrl/rest/v1/groups?select=*&order=created_at.desc&limit=60") }
-                val showcaseDef = async { fetchTracked("showcase_accounts", "$baseUrl/rest/v1/showcase_accounts?select=*&limit=50") }
-                val commentsDef = async { fetchTracked("comments", "$baseUrl/rest/v1/comments?select=*&order=created_at.desc&limit=400") }
+                val pagesDef = async { fetchTracked("pages", "$baseUrl/rest/v1/pages?select=*&order=created_at.desc&limit=40") }
+                val groupsDef = async { fetchTracked("groups", "$baseUrl/rest/v1/groups?select=*&order=created_at.desc&limit=40") }
+                val showcaseDef = async { fetchTracked("showcase_accounts", "$baseUrl/rest/v1/showcase_accounts?select=*&limit=35") }
+                val commentsDef = async { fetchTracked("comments", "$baseUrl/rest/v1/comments?select=*&order=created_at.desc&limit=180") }
                 val pubEngDef = async {
-                    fetchTracked("public_engagements", "$baseUrl/rest/v1/user_interactions?select=user_id,target_type,target_id&target_type=in.(LIKED_POST,VIEWED_POST)&limit=1000")
+                    fetchTracked("public_engagements", "$baseUrl/rest/v1/user_interactions?select=user_id,target_type,target_id&target_type=in.(LIKED_POST,VIEWED_POST)&limit=400")
                 }
 
-                val interDef = if (uid.isNotEmpty()) async { fetchTracked("user_interactions", "$baseUrl/rest/v1/user_interactions?select=*&user_id=eq.$encUid&limit=400") } else null
-                val notifDef = if (uid.isNotEmpty()) async { fetchTracked("notifications", "$baseUrl/rest/v1/notifications?select=*&user_id=eq.$encUid&order=created_at.desc&limit=50") } else null
-                val threadsDef = if (uid.isNotEmpty()) async { fetchTracked("threads", "$baseUrl/rest/v1/threads?select=*&or=(user_a_id.eq.$encUid,user_b_id.eq.$encUid)&order=updated_at.desc&limit=40") } else null
-                val ordersDef = if (uid.isNotEmpty()) async { fetchTracked("market_orders", "$baseUrl/rest/v1/market_orders?select=*&or=(buyer_uid.eq.$encUid,seller_uid.eq.$encUid)&order=created_at.desc&limit=50") } else null
+                val interDef = if (uid.isNotEmpty()) async { fetchTracked("user_interactions", "$baseUrl/rest/v1/user_interactions?select=*&user_id=eq.$encUid&limit=250") } else null
+                val notifDef = if (uid.isNotEmpty()) async { fetchTracked("notifications", "$baseUrl/rest/v1/notifications?select=*&user_id=eq.$encUid&order=created_at.desc&limit=30") } else null
+                val threadsDef = if (uid.isNotEmpty()) async { fetchTracked("threads", "$baseUrl/rest/v1/threads?select=*&or=(user_a_id.eq.$encUid,user_b_id.eq.$encUid)&order=updated_at.desc&limit=25") } else null
+                val ordersDef = if (uid.isNotEmpty()) async { fetchTracked("market_orders", "$baseUrl/rest/v1/market_orders?select=*&or=(buyer_uid.eq.$encUid,seller_uid.eq.$encUid)&order=created_at.desc&limit=35") } else null
                 val walletDef = if (uid.isNotEmpty()) async { fetchTracked("wallets", "$baseUrl/rest/v1/wallets?select=*&user_id=eq.$encUid&limit=1") } else null
-                val txDef = if (uid.isNotEmpty()) async { fetchTracked("credit_transactions", "$baseUrl/rest/v1/credit_transactions?select=*&or=(sender_uid.eq.$encUid,recipient_uid.eq.$encUid)&order=created_at.desc&limit=40") } else null
-                val reportsDef = if (uid.isNotEmpty()) async { fetchTracked("content_reports", "$baseUrl/rest/v1/content_reports?select=*&order=created_at.desc&limit=60") } else null
-                val pageFollowsDef = if (uid.isNotEmpty()) async { fetchTracked("page_follows", "$baseUrl/rest/v1/page_follows?select=page_id&user_id=eq.$encUid&limit=120") } else null
-                val groupMembersDef = if (uid.isNotEmpty()) async { fetchTracked("group_members", "$baseUrl/rest/v1/group_members?select=group_id&user_id=eq.$encUid&limit=120") } else null
+                val txDef = if (uid.isNotEmpty()) async { fetchTracked("credit_transactions", "$baseUrl/rest/v1/credit_transactions?select=*&or=(sender_uid.eq.$encUid,recipient_uid.eq.$encUid)&order=created_at.desc&limit=25") } else null
+                val reportsDef = if (uid.isNotEmpty()) async { fetchTracked("content_reports", "$baseUrl/rest/v1/content_reports?select=*&order=created_at.desc&limit=35") } else null
+                val pageFollowsDef = if (uid.isNotEmpty()) async { fetchTracked("page_follows", "$baseUrl/rest/v1/page_follows?select=page_id&user_id=eq.$encUid&limit=80") } else null
+                val groupMembersDef = if (uid.isNotEmpty()) async { fetchTracked("group_members", "$baseUrl/rest/v1/group_members?select=group_id&user_id=eq.$encUid&limit=80") } else null
 
                 FetchBundleArrays(
                     profiles = profilesDef.await(),

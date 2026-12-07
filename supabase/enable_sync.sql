@@ -239,7 +239,7 @@ CREATE POLICY showcase_accounts_sync_write ON public.showcase_accounts
 -- 4. Ensure public Storage buckets exist for images, avatars, videos & audio
 INSERT INTO storage.buckets (id, name, public, file_size_limit)
 VALUES
-  ('momi-media', 'momi-media', true, 52428800),
+  ('momi-media', 'momi-media', true, 104857600),
   ('momi-avatars', 'momi-avatars', true, 20971520),
   ('momi-videos', 'momi-videos', true, 2147483648)
 ON CONFLICT (id) DO UPDATE

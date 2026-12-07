@@ -257,3 +257,143 @@ fun VideoPreviewOptimizationOverlay(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VideoSummaryStripBelowPreview(
+    estimate: com.example.util.VideoOptimizationEstimate,
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+    testTag: String = "studio_video_summary_strip"
+) {
+    val tooltipState = rememberTooltipState(isPersistent = true)
+    val scope = rememberCoroutineScope()
+    val dismissLabel = stringResource(R.string.video_normalization_tooltip_dismiss)
+    val titleLabel = stringResource(R.string.video_preview_opt_tooltip_title)
+    val contentDesc = stringResource(R.string.video_preview_opt_cd)
+
+    val currentRes = if (estimate.sourceWidthPx > 0 && estimate.sourceHeightPx > 0) {
+        "${estimate.sourceWidthPx}×${estimate.sourceHeightPx}"
+    } else {
+        "Auto"
+    }
+    val currentFps = com.example.util.MediaAssets.formatFrameRate(estimate.sourceFps)
+    val currentSize = com.example.util.MediaAssets.formatFileSize(estimate.sourceSizeBytes)
+    val targetRes = if (estimate.targetWidthPx > 0 && estimate.targetHeightPx > 0) {
+        "${estimate.targetWidthPx}×${estimate.targetHeightPx}"
+    } else {
+        "720p"
+    }
+    val targetFps = com.example.util.MediaAssets.formatFrameRate(estimate.targetFps)
+    val estimatedSize = com.example.util.MediaAssets.formatFileSize(estimate.estimatedOutputBytes)
+    val durationLabel = if (durationMs > 0L) com.example.util.MediaAssets.formatDuration(durationMs) else null
+
+    val summaryHeadline = buildString {
+        if (durationLabel != null) {
+            append("Video ")
+            append(durationLabel)
+            append(" · ")
+        }
+        append(targetRes)
+        append(" · ")
+        append(targetFps)
+        append(" · Est. ")
+        append(estimatedSize)
+    }
+    val summarySubline = if (estimate.willTranscode) {
+        "Auto-optimized from $currentRes for fast upload & smooth sync"
+    } else {
+        "Ready for crisp direct upload (max 80:00)"
+    }
+
+    val tooltipBody = buildString {
+        append("Source: ")
+        append(currentRes)
+        append(" · ")
+        append(currentFps)
+        if (estimate.sourceSizeBytes > 0L) {
+            append(" · ")
+            append(currentSize)
+        }
+        append("\n")
+        if (estimate.willTranscode) {
+            append("Optimized output: ")
+            append(targetRes)
+            append(" · ")
+            append(targetFps)
+            append(" · ~")
+            append(estimatedSize)
+            append("\n\nAdaptive compression keeps playback crisp and prevents upload size limits.")
+        } else {
+            append("Estimated upload: ~")
+            append(estimatedSize)
+            append(" (meets optimal H.264 playback specs).")
+        }
+    }
+
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberRichTooltipPositionProvider(),
+        tooltip = {
+            RichTooltip(
+                title = {
+                    Text(
+                        text = titleLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                action = {
+                    TextButton(onClick = { scope.launch { tooltipState.dismiss() } }) {
+                        Text(dismissLabel)
+                    }
+                }
+            ) {
+                Text(
+                    text = tooltipBody,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        state = tooltipState,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                .clickable {
+                    scope.launch {
+                        if (tooltipState.isVisible) tooltipState.dismiss() else tooltipState.show()
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .testTag(testTag)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = contentDesc,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            androidx.compose.foundation.layout.Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = summaryHeadline,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+                Text(
+                    text = summarySubline,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+

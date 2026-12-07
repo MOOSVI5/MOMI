@@ -118,7 +118,7 @@ import com.example.ui.components.PostMediaImage
 import com.example.ui.components.StoryColorBackground
 import com.example.ui.components.StoryOverlayPlacementBox
 import com.example.ui.components.VideoNormalizationInfoTooltip
-import com.example.ui.components.VideoPreviewOptimizationOverlay
+import com.example.ui.components.VideoSummaryStripBelowPreview
 import com.example.util.MediaAssets
 import com.example.util.VideoSourceMetadata
 import com.example.util.StoryBackgroundCatalog
@@ -702,20 +702,27 @@ fun CreatePostScreen(
             Box(
                 modifier = Modifier
                     .then(
-                        if (isStoryMode) {
-                            Modifier
-                                .padding(horizontal = 24.dp, vertical = 10.dp)
-                                .widthIn(max = 360.dp)
-                                .fillMaxWidth()
-                                .align(Alignment.CenterHorizontally)
-                                .aspectRatio(previewAspectFloat)
-                                .clip(RoundedCornerShape(20.dp))
-                        } else {
-                            Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(previewAspectFloat)
-                                .clipToBounds()
-                        }
+                    if (isStoryMode) {
+                        Modifier
+                            .padding(horizontal = 24.dp, vertical = 10.dp)
+                            .widthIn(max = 360.dp)
+                            .fillMaxWidth()
+                            .align(Alignment.CenterHorizontally)
+                            .heightIn(max = 440.dp)
+                            .aspectRatio(previewAspectFloat)
+                            .clip(RoundedCornerShape(20.dp))
+                    } else if (mediaType == "VIDEO") {
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 210.dp, max = 400.dp)
+                            .aspectRatio(previewAspectFloat)
+                            .clipToBounds()
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(previewAspectFloat)
+                            .clipToBounds()
+                    }
                     )
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
@@ -742,7 +749,7 @@ fun CreatePostScreen(
                         audioTitle = selectedAudioTitle,
                         initialMuted = false,
                         showMuteButton = true,
-                        showDurationBadge = true,
+                        showDurationBadge = false,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -795,35 +802,6 @@ fun CreatePostScreen(
                                 }
                             }
                         }
-                    } else if (!isStoryMode) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(10.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.Black.copy(alpha = 0.72f))
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = "Video ${MediaAssets.formatDuration(videoDurationMs)} • Max 80:00",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                    videoOptimizationEstimate?.let { estimate ->
-                        VideoPreviewOptimizationOverlay(
-                            estimate = estimate,
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(
-                                    start = 10.dp,
-                                    end = 64.dp,
-                                    bottom = if (hasSelectedMusic) 44.dp else 10.dp
-                                ),
-                            testTag = "studio_video_preview_optimization_overlay"
-                        )
                     }
                 } else if (!isStoryMode && allSelectedPhotoPaths.size > 1) {
                     val pagerState = rememberPagerState(pageCount = { allSelectedPhotoPaths.size })
@@ -1023,6 +1001,18 @@ fun CreatePostScreen(
                             )
                         }
                     }
+                }
+            }
+
+            if (mediaType == "VIDEO" && localVideoPath != null) {
+                videoOptimizationEstimate?.let { estimate ->
+                    Spacer(modifier = Modifier.height(10.dp))
+                    VideoSummaryStripBelowPreview(
+                        estimate = estimate,
+                        durationMs = videoDurationMs,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        testTag = "studio_video_summary_strip"
+                    )
                 }
             }
 

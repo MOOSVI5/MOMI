@@ -165,15 +165,51 @@ class SupabasePrimaryBackend(
                     )
                     videoUrl = uploadRes.getOrNull()
                     storageErr = uploadRes.exceptionOrNull()?.message
+
+                    // If Supabase Storage returns HTTP 413 (e.g., 50 MB Free Plan cap),
+                    // automatically fit the clip under 44 MB and retry once seamlessly.
+                    if (videoUrl == null && storageErr?.contains("413") == true) {
+                        onProgressStatus?.invoke("Fitting video under 50 MB limit...")
+                        val fitted = MediaAssets.normalizeVideoForUpload(
+                            context = context.applicationContext,
+                            localVideoPath = localVideoPath,
+                            filterTag = filterTag,
+                            maxTargetBytes = MediaAssets.SAFE_RETRY_UPLOAD_BYTES
+                        ) { progress ->
+                            val pct = (progress * 100f).toInt().coerceIn(0, 100)
+                            onProgressStatus?.invoke(
+                                if (pct < 100) "Optimizing video $pct%..." else "Retrying upload..."
+                            )
+                        }
+                        try {
+                            val fittedFile = File(fitted.uploadFilePath)
+                            if (fittedFile.exists() && fittedFile.length() in 1L until videoSizeBytes) {
+                                onProgressStatus?.invoke("Uploading optimized video...")
+                                val retryRes = client.uploadStorageFile(
+                                    bucket = "momi-videos",
+                                    objectPath = "${uidPrefix}videos/$mediaId.mp4",
+                                    file = fittedFile,
+                                    contentType = "video/mp4"
+                                )
+                                videoUrl = retryRes.getOrNull()
+                                storageErr = retryRes.exceptionOrNull()?.message
+                                normalizedDurationMs = fitted.durationMs.takeIf { it > 0L } ?: normalizedDurationMs
+                            }
+                        } finally {
+                            if (fitted.isTemporaryTranscodeFile) {
+                                runCatching { File(fitted.uploadFilePath).delete() }
+                            }
+                        }
+                    }
                 }
                 if (videoUrl == null) {
                     val isStorageAuthOrSizeError = storageErr?.let { msg ->
-                        msg.contains("HTTP 401") || msg.contains("HTTP 403") || msg.contains("HTTP 413")
+                        msg.contains("HTTP 401") || msg.contains("HTTP 403") || msg.contains("HTTP 413") || msg.contains("413")
                     } == true
                     if (videoSizeBytes > 25_000_000L || isStorageAuthOrSizeError) {
                         return UploadedMediaUrls(
                             failureReason = storageErr?.takeIf { it.isNotBlank() }
-                                ?: "Could not upload long video to Supabase Storage. Please check your connection and Storage policies."
+                                ?: "Could not upload video to Supabase Storage. Raise Storage limit in Supabase Dashboard or trim clip."
                         )
                     }
                     onProgressStatus?.invoke("Preparing clip...")

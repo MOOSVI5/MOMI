@@ -119,7 +119,6 @@ import com.example.ui.components.FollowListBottomSheet
 import com.example.ui.components.LumaAvatar
 import com.example.ui.components.PostMediaImage
 import com.example.ui.components.ProminentThemeModeSelector
-import com.example.ui.components.ProminentThemeTogglePill
 import com.example.ui.components.VideoNormalizationInfoTooltip
 import com.example.ui.theme.AppColorScheme
 import com.example.ui.theme.ThemePreference
@@ -1141,11 +1140,6 @@ fun ProfileScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                ProminentThemeTogglePill(
-                    themePreference = themePreference,
-                    onThemeChange = onThemeChange,
-                    testTagName = "profile_theme_toggle_pill"
-                )
                 IconButton(
                     onClick = onOpenAiAssistant,
                     modifier = Modifier

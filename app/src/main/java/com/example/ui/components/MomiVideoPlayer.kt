@@ -75,6 +75,7 @@ import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import com.example.ui.theme.AppearancePrefs
 import com.example.util.MediaAssets
+import com.example.util.MediaCacheProvider
 import com.example.util.StudioMusicCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -138,6 +139,7 @@ fun MomiMusicAudioPlayer(
         val audioPlayer = remember(currentPlayableMusicUri) {
             runCatching {
                 ExoPlayer.Builder(context)
+                    .setMediaSourceFactory(MediaCacheProvider.buildCachedMediaSourceFactory(context))
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(C.USAGE_MEDIA)
@@ -380,6 +382,7 @@ fun MomiVideoPlayer(
             val exoPlayer = remember(activeUri, retryNonce) {
                 runCatching {
                     ExoPlayer.Builder(context)
+                        .setMediaSourceFactory(MediaCacheProvider.buildCachedMediaSourceFactory(context))
                         .setLoadControl(buildFeedVideoLoadControl())
                         .setAudioAttributes(
                             AudioAttributes.Builder()
@@ -408,6 +411,7 @@ fun MomiVideoPlayer(
                 playableMusicUri?.let { uri ->
                     runCatching {
                         ExoPlayer.Builder(context)
+                            .setMediaSourceFactory(MediaCacheProvider.buildCachedMediaSourceFactory(context))
                             .setAudioAttributes(
                                 AudioAttributes.Builder()
                                     .setUsage(C.USAGE_MEDIA)
