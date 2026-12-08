@@ -11,9 +11,6 @@ import com.example.data.model.FollowEdge
 import com.example.data.model.LiveComment
 import com.example.data.model.LiveFrame
 import com.example.data.model.LiveStream
-import com.example.data.model.MarketOrder
-import com.example.data.model.MarketProduct
-import com.example.data.model.MerchantAccount
 import com.example.data.model.MessageThread
 import com.example.data.model.MomiGroup
 import com.example.data.model.MomiPage
@@ -83,8 +80,6 @@ data class SupabaseFeedBundle(
     val profiles: List<UserProfile> = emptyList(),
     val posts: List<Post> = emptyList(),
     val stories: List<Story> = emptyList(),
-    val products: List<MarketProduct> = emptyList(),
-    val merchants: List<MerchantAccount> = emptyList(),
     val liveStreams: List<LiveStream> = emptyList(),
     val follows: List<FollowEdge> = emptyList(),
     val likedPostIds: Set<String> = emptySet(),
@@ -96,7 +91,6 @@ data class SupabaseFeedBundle(
     val postViewersByPostId: Map<String, List<String>> = emptyMap(),
     val notifications: List<NotificationItem> = emptyList(),
     val threads: List<MessageThread> = emptyList(),
-    val orders: List<MarketOrder> = emptyList(),
     val reports: List<ContentReport> = emptyList(),
     val wallet: UserWallet? = null,
     val transactions: List<CreditTransaction> = emptyList(),
@@ -156,9 +150,6 @@ object MomiSupabaseSchema {
         "live_streams",
         "live_frames",
         "live_comments",
-        "merchants",
-        "market_products",
-        "market_orders",
         "content_reports",
         "wallets",
         "credit_transactions",
@@ -511,66 +502,6 @@ object MomiSupabaseSchema {
         "created_at" to formatTimestampIso(comment.createdAt)
     )
 
-    fun toMerchantRow(merchant: MerchantAccount): Map<String, Any?> {
-        val uid = merchant.userId.ifBlank { merchant.id }
-        return linkedMapOf(
-            "user_id" to uid,
-            "owner_username" to merchant.ownerUsername.ifBlank { "momi.seller" }.take(50),
-            "store_name" to merchant.storeName.ifBlank { "Momi Store" }.take(80),
-            "tagline" to merchant.tagline.take(160),
-            "category" to merchant.category.ifBlank { "Collectibles" }.take(40),
-            "location" to merchant.location.take(120),
-            "avatar_key" to merchant.avatarKey.ifBlank { "avatar_aria" }.take(64),
-            "avatar_url" to merchant.avatarUrl,
-            "avatar_data" to merchant.avatarData,
-            "is_verified" to merchant.isVerified,
-            "verified_by_email" to merchant.verifiedByEmail,
-            "total_sales" to merchant.totalSales.coerceAtLeast(0L),
-            "created_at" to formatTimestampIso(merchant.createdAt)
-        )
-    }
-
-    fun toMarketProductRow(product: MarketProduct): Map<String, Any?> = linkedMapOf(
-        "id" to product.id,
-        "seller_uid" to product.sellerUid,
-        "seller_username" to product.sellerUsername.ifBlank { "momi.seller" }.take(50),
-        "store_name" to product.storeName.ifBlank { "Momi Store" }.take(80),
-        "title" to product.title.ifBlank { "Momi Item" }.take(120),
-        "description" to product.description.take(1000),
-        "category" to product.category.ifBlank { "Collectibles" }.take(40),
-        "price_usd" to product.priceUsd.coerceAtLeast(0.01),
-        "original_price_usd" to product.originalPriceUsd.coerceAtLeast(0.0),
-        "discount_percent" to product.discountPercent.coerceIn(0L, 95L),
-        "free_shipping" to product.freeShipping,
-        "image_key" to product.imageKey.ifBlank { "img_post_coastal" }.take(64),
-        "image_url" to product.imageUrl,
-        "image_data" to product.imageData,
-        "extra_image_urls" to product.extraImageUrls,
-        "extra_image_datas" to product.extraImageDatas,
-        "video_url" to product.videoUrl,
-        "video_data" to product.videoData,
-        "video_duration_ms" to product.videoDurationMs.coerceIn(0L, MAX_VIDEO_DURATION_MS),
-        "stock_count" to product.stockCount.coerceIn(0L, 99999L),
-        "is_featured" to product.isFeatured,
-        "created_at" to formatTimestampIso(product.createdAt)
-    )
-
-    fun toMarketOrderRow(order: MarketOrder): Map<String, Any?> = linkedMapOf(
-        "id" to order.id,
-        "buyer_uid" to order.buyerUid,
-        "buyer_username" to order.buyerUsername.ifBlank { "momi.buyer" }.take(50),
-        "seller_uid" to order.sellerUid,
-        "seller_store_name" to order.sellerStoreName.ifBlank { "Momi Store" }.take(80),
-        "product_id" to order.productId,
-        "product_title" to order.productTitle.ifBlank { "Momi Item" }.take(120),
-        "product_image_key" to order.productImageKey.ifBlank { "img_post_coastal" }.take(64),
-        "product_image_data" to order.productImageData,
-        "price_usd" to order.priceUsd.coerceAtLeast(0.01),
-        "shipping_address" to order.shippingAddress.ifBlank { "Verified Address" }.take(300),
-        "status" to order.status.ifBlank { "PLACED" },
-        "created_at" to formatTimestampIso(order.createdAt)
-    )
-
     fun toContentReportRow(report: ContentReport): Map<String, Any?> = linkedMapOf(
         "id" to report.id,
         "reporter_uid" to report.reporterUid,
@@ -706,8 +637,6 @@ object MomiSupabaseSchema {
         profiles: List<UserProfile>,
         posts: List<Post>,
         stories: List<Story>,
-        merchants: List<MerchantAccount>,
-        products: List<MarketProduct>,
         wallet: UserWallet?,
         monetizationConfig: AdMonetizationConfig
     ): Map<String, Any?> {
@@ -721,8 +650,6 @@ object MomiSupabaseSchema {
                 "profiles" to profiles.map(::toProfileRow),
                 "posts" to realPosts.map(::toPostRow),
                 "stories" to realStories.map(::toStoryRow),
-                "merchants" to merchants.map(::toMerchantRow),
-                "market_products" to products.map(::toMarketProductRow),
                 "wallets" to if (wallet != null) listOf(toWalletRow(wallet)) else emptyList(),
                 "app_config" to listOf(toAppConfigRow(monetizationConfig))
             )
@@ -733,8 +660,6 @@ object MomiSupabaseSchema {
         profiles: List<UserProfile>,
         posts: List<Post>,
         stories: List<Story>,
-        merchants: List<MerchantAccount>,
-        products: List<MarketProduct>,
         wallet: UserWallet?,
         monetizationConfig: AdMonetizationConfig
     ): String = toJsonString(
@@ -742,8 +667,6 @@ object MomiSupabaseSchema {
             profiles = profiles,
             posts = posts,
             stories = stories,
-            merchants = merchants,
-            products = products,
             wallet = wallet,
             monetizationConfig = monetizationConfig
         ),
@@ -2172,18 +2095,6 @@ class MomiSupabaseClient(
                 mapOf("owner_uid" to cleanTarget, "owner_username" to targetProfile.username),
                 accessToken = token
             )
-            patchRows(
-                "market_products",
-                "seller_uid=eq.$encSource",
-                mapOf("seller_uid" to cleanTarget, "seller_username" to targetProfile.username),
-                accessToken = token
-            )
-            patchRows(
-                "merchants",
-                "user_id=eq.$encSource",
-                mapOf("user_id" to cleanTarget, "owner_username" to targetProfile.username),
-                accessToken = token
-            )
             patchRows("notifications", "user_id=eq.$encSource", mapOf("user_id" to cleanTarget), accessToken = token)
         }
 
@@ -2225,8 +2136,6 @@ class MomiSupabaseClient(
         profiles: List<UserProfile>,
         posts: List<Post>,
         stories: List<Story>,
-        merchants: List<MerchantAccount>,
-        products: List<MarketProduct>,
         monetizationConfig: AdMonetizationConfig,
         accessToken: String? = null
     ): Result<String> {
@@ -2265,7 +2174,7 @@ class MomiSupabaseClient(
 
         profiles.forEach(::addProfileEntry)
 
-        // Ensure no real post/story/merchant/product is ever dropped due to missing author profile FK
+        // Ensure no real post/story is ever dropped due to missing author profile FK
         val realPosts = posts.filterNot { it.id.startsWith("showcase_") }
         realPosts.forEach { p ->
             if (p.userId.isNotBlank() && p.userId !in profileMap) {
@@ -2297,35 +2206,6 @@ class MomiSupabaseClient(
                 )
             }
         }
-        merchants.forEach { m ->
-            val mUid = m.userId.ifBlank { m.id }
-            if (mUid.isNotBlank() && mUid !in profileMap) {
-                addProfileEntry(
-                    UserProfile(
-                        id = mUid,
-                        userId = mUid,
-                        username = m.ownerUsername.ifBlank { "momi.${mUid.take(6)}" },
-                        displayName = m.storeName.ifBlank { "Momi Store" },
-                        avatarKey = m.avatarKey.ifBlank { "avatar_aria" },
-                        avatarUrl = m.avatarUrl,
-                        isVerified = m.isVerified
-                    )
-                )
-            }
-        }
-        products.forEach { prod ->
-            if (prod.sellerUid.isNotBlank() && prod.sellerUid !in profileMap) {
-                addProfileEntry(
-                    UserProfile(
-                        id = prod.sellerUid,
-                        userId = prod.sellerUid,
-                        username = prod.sellerUsername.ifBlank { "momi.${prod.sellerUid.take(6)}" },
-                        displayName = prod.storeName.ifBlank { "Momi Seller" },
-                        isVerified = prod.sellerVerified
-                    )
-                )
-            }
-        }
 
         val uniqueProfiles = profileMap.values.toList()
         if (uniqueProfiles.isNotEmpty()) {
@@ -2342,16 +2222,6 @@ class MomiSupabaseClient(
             upsertRows("stories", realStories.map(MomiSupabaseSchema::toStoryRow), accessToken = resolvedToken, onConflict = "id")
                 .onSuccess { totalUpserted += it }
                 .onFailure { errors.add("stories: ${it.localizedMessage}") }
-        }
-        if (merchants.isNotEmpty()) {
-            upsertRows("merchants", merchants.map(MomiSupabaseSchema::toMerchantRow), accessToken = resolvedToken, onConflict = "user_id")
-                .onSuccess { totalUpserted += it }
-                .onFailure { errors.add("merchants: ${it.localizedMessage}") }
-        }
-        if (products.isNotEmpty()) {
-            upsertRows("market_products", products.map(MomiSupabaseSchema::toMarketProductRow), accessToken = resolvedToken, onConflict = "id")
-                .onSuccess { totalUpserted += it }
-                .onFailure { errors.add("market_products: ${it.localizedMessage}") }
         }
         upsertRows("app_config", listOf(MomiSupabaseSchema.toAppConfigRow(monetizationConfig)), accessToken = resolvedToken, onConflict = "id")
             .onSuccess { totalUpserted += it }
@@ -2515,8 +2385,6 @@ class MomiSupabaseClient(
                 profilesJson,
                 postsJson,
                 storiesJson,
-                productsJson,
-                merchantsJson,
                 liveStreamsJson,
                 followsJson,
                 configJson,
@@ -2527,7 +2395,6 @@ class MomiSupabaseClient(
                 interJson,
                 notifJson,
                 threadsJson,
-                ordersJson,
                 walletJson,
                 txJson,
                 reportsJson,
@@ -2544,8 +2411,6 @@ class MomiSupabaseClient(
                 val profilesDef = async { fetchTracked("profiles", "$baseUrl/rest/v1/profiles?select=*&limit=60", strict = true) }
                 val postsDef = async { fetchTracked("posts", "$baseUrl/rest/v1/posts?select=*&order=created_at.desc&limit=45", strict = true) }
                 val storiesDef = async { fetchTracked("stories", "$baseUrl/rest/v1/stories?select=*&created_at=gte.$encStoryCutoff&order=created_at.desc&limit=30") }
-                val productsDef = async { fetchTracked("market_products", "$baseUrl/rest/v1/market_products?select=*&order=created_at.desc&limit=50") }
-                val merchantsDef = async { fetchTracked("merchants", "$baseUrl/rest/v1/merchants?select=*&limit=50") }
                 val liveStreamsDef = async { fetchTracked("live_streams", "$baseUrl/rest/v1/live_streams?select=*&is_live=eq.true&order=updated_at.desc&limit=20") }
                 val followsDef = async { fetchTracked("follows", "$baseUrl/rest/v1/follows?select=*&limit=120") }
                 val configDef = async { fetchTracked("app_config", "$baseUrl/rest/v1/app_config?select=*&id=eq.monetization&limit=1") }
@@ -2560,7 +2425,6 @@ class MomiSupabaseClient(
                 val interDef = if (uid.isNotEmpty()) async { fetchTracked("user_interactions", "$baseUrl/rest/v1/user_interactions?select=*&user_id=eq.$encUid&limit=250") } else null
                 val notifDef = if (uid.isNotEmpty()) async { fetchTracked("notifications", "$baseUrl/rest/v1/notifications?select=*&user_id=eq.$encUid&order=created_at.desc&limit=30") } else null
                 val threadsDef = if (uid.isNotEmpty()) async { fetchTracked("threads", "$baseUrl/rest/v1/threads?select=*&or=(user_a_id.eq.$encUid,user_b_id.eq.$encUid)&order=updated_at.desc&limit=25") } else null
-                val ordersDef = if (uid.isNotEmpty()) async { fetchTracked("market_orders", "$baseUrl/rest/v1/market_orders?select=*&or=(buyer_uid.eq.$encUid,seller_uid.eq.$encUid)&order=created_at.desc&limit=35") } else null
                 val walletDef = if (uid.isNotEmpty()) async { fetchTracked("wallets", "$baseUrl/rest/v1/wallets?select=*&user_id=eq.$encUid&limit=1") } else null
                 val txDef = if (uid.isNotEmpty()) async { fetchTracked("credit_transactions", "$baseUrl/rest/v1/credit_transactions?select=*&or=(sender_uid.eq.$encUid,recipient_uid.eq.$encUid)&order=created_at.desc&limit=25") } else null
                 val reportsDef = if (uid.isNotEmpty()) async { fetchTracked("content_reports", "$baseUrl/rest/v1/content_reports?select=*&order=created_at.desc&limit=35") } else null
@@ -2571,8 +2435,6 @@ class MomiSupabaseClient(
                     profiles = profilesDef.await(),
                     posts = postsDef.await(),
                     stories = storiesDef.await(),
-                    products = productsDef.await(),
-                    merchants = merchantsDef.await(),
                     liveStreams = liveStreamsDef.await(),
                     follows = followsDef.await(),
                     config = configDef.await(),
@@ -2583,7 +2445,6 @@ class MomiSupabaseClient(
                     interactions = interDef?.await() ?: JSONArray(),
                     notifications = notifDef?.await() ?: JSONArray(),
                     threads = threadsDef?.await() ?: JSONArray(),
-                    orders = ordersDef?.await() ?: JSONArray(),
                     wallet = walletDef?.await() ?: JSONArray(),
                     tx = txDef?.await() ?: JSONArray(),
                     reports = reportsDef?.await() ?: JSONArray(),
@@ -2622,7 +2483,6 @@ class MomiSupabaseClient(
             var likedComments = emptySet<String>()
             var notifications = emptyList<NotificationItem>()
             var threads = emptyList<MessageThread>()
-            var orders = emptyList<MarketOrder>()
             var reports = emptyList<ContentReport>()
             var wallet: UserWallet? = null
             var transactions = emptyList<CreditTransaction>()
@@ -2660,7 +2520,6 @@ class MomiSupabaseClient(
 
                 notifications = parseNotifications(notifJson)
                 threads = parseThreads(threadsJson)
-                orders = parseMarketOrders(ordersJson)
                 wallet = parseWallet(walletJson)
                 transactions = parseCreditTransactions(txJson)
                 reports = parseContentReports(reportsJson)
@@ -2688,8 +2547,6 @@ class MomiSupabaseClient(
                 profiles = parsedProfiles,
                 posts = parsePosts(postsJson),
                 stories = parseStories(storiesJson),
-                products = parseProducts(productsJson),
-                merchants = parseMerchants(merchantsJson),
                 liveStreams = parseLiveStreams(liveStreamsJson),
                 follows = parseFollows(followsJson),
                 likedPostIds = likedPosts,
@@ -2701,7 +2558,6 @@ class MomiSupabaseClient(
                 postViewersByPostId = viewersMap.mapValues { it.value.toList() },
                 notifications = notifications,
                 threads = threads,
-                orders = orders,
                 reports = reports,
                 wallet = wallet,
                 transactions = transactions,
@@ -3375,91 +3231,6 @@ class MomiSupabaseClient(
         }
     }
 
-    private fun parseMerchants(arr: JSONArray): List<MerchantAccount> = buildList {
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val uid = o.optString("user_id")
-            if (uid.isBlank()) continue
-            add(
-                MerchantAccount(
-                    id = uid,
-                    userId = uid,
-                    ownerUsername = o.optString("owner_username", "momi.seller"),
-                    storeName = o.optString("store_name", "Momi Store"),
-                    tagline = o.optString("tagline"),
-                    category = o.optString("category", "Collectibles"),
-                    location = o.optString("location"),
-                    avatarKey = o.optString("avatar_key", "avatar_aria"),
-                    avatarUrl = o.optCleanString("avatar_url"),
-                    avatarData = o.optCleanString("avatar_data"),
-                    isVerified = o.optBoolean("is_verified", false),
-                    verifiedByEmail = o.optCleanString("verified_by_email"),
-                    totalSales = o.optLong("total_sales", 0L),
-                    createdAt = parseIsoTimestamp(o.optString("created_at"))
-                )
-            )
-        }
-    }
-
-    private fun parseProducts(arr: JSONArray): List<MarketProduct> = buildList {
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val id = o.optString("id")
-            if (id.isBlank()) continue
-            add(
-                MarketProduct(
-                    id = id,
-                    sellerUid = o.optString("seller_uid"),
-                    sellerUsername = o.optString("seller_username", "momi.seller"),
-                    storeName = o.optString("store_name", "Momi Store"),
-                    title = o.optString("title", "Momi Item"),
-                    description = o.optString("description"),
-                    category = o.optString("category", "Collectibles"),
-                    priceUsd = o.optDouble("price_usd", 0.0),
-                    originalPriceUsd = o.optDouble("original_price_usd", 0.0),
-                    discountPercent = o.optLong("discount_percent", 0L),
-                    freeShipping = o.optBoolean("free_shipping", true),
-                    imageKey = o.optString("image_key", "img_post_coastal"),
-                    imageUrl = o.optCleanString("image_url"),
-                    imageData = o.optCleanString("image_data"),
-                    extraImageUrls = o.optStringList("extra_image_urls"),
-                    extraImageDatas = o.optStringList("extra_image_datas"),
-                    videoUrl = o.optCleanString("video_url"),
-                    videoData = o.optCleanString("video_data"),
-                    videoDurationMs = o.optLong("video_duration_ms", 0L),
-                    stockCount = o.optLong("stock_count", 0L),
-                    isFeatured = o.optBoolean("is_featured", false),
-                    createdAt = parseIsoTimestamp(o.optString("created_at"))
-                )
-            )
-        }
-    }
-
-    private fun parseMarketOrders(arr: JSONArray): List<MarketOrder> = buildList {
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val id = o.optString("id")
-            if (id.isBlank()) continue
-            add(
-                MarketOrder(
-                    id = id,
-                    buyerUid = o.optString("buyer_uid"),
-                    buyerUsername = o.optString("buyer_username"),
-                    sellerUid = o.optString("seller_uid"),
-                    sellerStoreName = o.optString("seller_store_name"),
-                    productId = o.optString("product_id"),
-                    productTitle = o.optString("product_title"),
-                    productImageKey = o.optString("product_image_key", "img_post_coastal"),
-                    productImageData = o.optCleanString("product_image_data"),
-                    priceUsd = o.optDouble("price_usd", 0.0),
-                    shippingAddress = o.optString("shipping_address"),
-                    status = o.optString("status", "PLACED"),
-                    createdAt = parseIsoTimestamp(o.optString("created_at"))
-                )
-            )
-        }
-    }
-
     private fun parseContentReports(arr: JSONArray): List<ContentReport> = buildList {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -3658,8 +3429,6 @@ class MomiSupabaseClient(
         val profiles: JSONArray,
         val posts: JSONArray,
         val stories: JSONArray,
-        val products: JSONArray,
-        val merchants: JSONArray,
         val liveStreams: JSONArray,
         val follows: JSONArray,
         val config: JSONArray,
@@ -3670,7 +3439,6 @@ class MomiSupabaseClient(
         val interactions: JSONArray,
         val notifications: JSONArray,
         val threads: JSONArray,
-        val orders: JSONArray,
         val wallet: JSONArray,
         val tx: JSONArray,
         val reports: JSONArray,

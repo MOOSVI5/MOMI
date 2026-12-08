@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SmartDisplay
-import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Groups
@@ -45,7 +44,6 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartDisplay
-import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -119,7 +117,6 @@ import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.GoLiveScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveViewerScreen
-import com.example.ui.screens.MarketplaceScreen
 import com.example.ui.screens.MessagesScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.PostDetailScreen
@@ -153,7 +150,6 @@ private object LumaRoutes {
     const val CLIPS = "clips"
     const val PROFILE = "profile"
     const val WALLET = "wallet"
-    const val MARKETPLACE = "marketplace"
     const val COMMUNITIES = "communities"
     const val USER_PROFILE = "user/{userId}?username={username}&showcase={showcase}"
     const val NOTIFICATIONS = "notifications"
@@ -436,9 +432,6 @@ private fun LumaApp(
     val statusNotice by viewModel.statusNotice.collectAsStateWithLifecycle()
     val mediaUploadStatus by viewModel.mediaUploadStatus.collectAsStateWithLifecycle()
     val isSendingChatMedia by viewModel.isSendingChatMedia.collectAsStateWithLifecycle()
-    val merchants by viewModel.merchants.collectAsStateWithLifecycle()
-    val marketProducts by viewModel.marketProducts.collectAsStateWithLifecycle()
-    val marketOrders by viewModel.marketOrders.collectAsStateWithLifecycle()
     val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
     val isCheckingUpdates by viewModel.isCheckingUpdates.collectAsStateWithLifecycle()
     val aiMessages by viewModel.aiMessages.collectAsStateWithLifecycle()
@@ -448,7 +441,6 @@ private fun LumaApp(
     val isAdminViewActive by viewModel.isAdminModeActive.collectAsStateWithLifecycle()
     val currentUserRole by viewModel.currentUserRole.collectAsStateWithLifecycle()
     val currentModerationScopes by viewModel.currentModerationScopes.collectAsStateWithLifecycle()
-    val canCurateMarketplace by viewModel.canCurateMarketplace.collectAsStateWithLifecycle()
     val contentReports by viewModel.contentReports.collectAsStateWithLifecycle()
     val openReportsCount by viewModel.openReportsCount.collectAsStateWithLifecycle()
     val wallet by viewModel.wallet.collectAsStateWithLifecycle()
@@ -847,18 +839,6 @@ private fun LumaApp(
                             label = { Text("Pages") },
                             modifier = Modifier.testTag("rail_communities")
                         )
-                        NavigationRailItem(
-                            selected = currentRoute == LumaRoutes.MARKETPLACE,
-                            onClick = { navController.navigate(LumaRoutes.MARKETPLACE) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == LumaRoutes.MARKETPLACE) Icons.Filled.Storefront else Icons.Outlined.Storefront,
-                                    contentDescription = "Market"
-                                )
-                            },
-                            label = { Text("Market") },
-                            modifier = Modifier.testTag("rail_marketplace")
-                        )
                     }
                 }
 
@@ -878,7 +858,6 @@ private fun LumaApp(
                                 unreadNotificationCount = unreadNotifications,
                                 unreadMessageCount = unreadMessages,
                                 onOpenSearch = { navigatePrimaryTab(LumaRoutes.EXPLORE) },
-                                onOpenMarketplace = { navController.navigate(LumaRoutes.MARKETPLACE) },
                                 onOpenCommunities = { navController.navigate(LumaRoutes.COMMUNITIES) },
                                 onOpenAiAssistant = { showAiAssistantSheet = true },
                                 onOpenNotifications = { navController.navigate(LumaRoutes.NOTIFICATIONS) },
@@ -1385,75 +1364,6 @@ private fun LumaApp(
                                     viewModel.boostPostWithCredits(post, option)
                                 },
                                 onBack = { navController.popBackStack() }
-                            )
-                        }
-
-                        composable(LumaRoutes.MARKETPLACE) {
-                            MarketplaceScreen(
-                                profile = profile,
-                                currentUserId = viewModel.currentUserId,
-                                isAdminUser = isAdminViewActive,
-                                canCurateEditorial = canCurateMarketplace,
-                                merchants = merchants,
-                                products = marketProducts,
-                                orders = marketOrders,
-                                onBack = { navController.popBackStack() },
-                                onCreateOrUpdateMerchant = { storeName, tagline, category, location, onDone ->
-                                    viewModel.createOrUpdateMerchant(
-                                        storeName = storeName,
-                                        tagline = tagline,
-                                        category = category,
-                                        location = location,
-                                        onComplete = onDone
-                                    )
-                                },
-                                onSetMerchantVerified = { merchantUid, verified ->
-                                    viewModel.setMerchantVerified(merchantUid, verified)
-                                },
-                                onPublishProduct = { merchant, title, description, category, priceUsd, originalPriceUsd, freeShipping, imagePaths, localVideoPath, videoDurationMs, stockCount, onDone ->
-                                    viewModel.publishMarketProduct(
-                                        context = context,
-                                        merchant = merchant,
-                                        title = title,
-                                        description = description,
-                                        category = category,
-                                        priceUsd = priceUsd,
-                                        originalPriceUsd = originalPriceUsd,
-                                        freeShipping = freeShipping,
-                                        imagePaths = imagePaths,
-                                        localVideoPath = localVideoPath,
-                                        videoDurationMs = videoDurationMs,
-                                        stockCount = stockCount,
-                                        onComplete = onDone
-                                    )
-                                },
-                                onDeleteProduct = { productId -> viewModel.deleteMarketProduct(productId) },
-                                onPlaceOrder = { product, address, onDone ->
-                                    viewModel.placeMarketOrder(product, address, onDone)
-                                },
-                                onUpdateOrderStatus = { orderId, status ->
-                                    viewModel.updateMarketOrderStatus(orderId, status)
-                                },
-                                onMessageSeller = { sellerUid ->
-                                    viewModel.startDirectChatWithUid(sellerUid) { thread ->
-                                        navController.navigate(LumaRoutes.messagesRoute(thread.id))
-                                    }
-                                },
-                                onToggleProductFeatured = { productId, featured ->
-                                    viewModel.setProductFeatured(productId, featured)
-                                },
-                                onReportProduct = { product ->
-                                    pendingReportTarget = ReportDraftTarget(
-                                        targetType = "PRODUCT",
-                                        targetId = product.id,
-                                        targetAuthorUid = product.sellerUid,
-                                        targetAuthorUsername = product.sellerUsername,
-                                        previewText = product.title
-                                    )
-                                },
-                                onOpenAiAssistant = { showAiAssistantSheet = true },
-                                monetizationConfig = monetizationConfig,
-                                modifier = Modifier.navigationBarsPadding()
                             )
                         }
 

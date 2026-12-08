@@ -75,29 +75,16 @@ fun ReportContentSheet(
     onDismiss: () -> Unit,
     onSubmitReport: (category: String, reasonDetail: String) -> Unit
 ) {
-    val defaultCategory = if (target.targetType == "PRODUCT") {
-        ModerationScopes.MARKETPLACE_SAFETY
-    } else {
-        ModerationScopes.VIOLENCE_GRAPHIC
-    }
+    val defaultCategory = ModerationScopes.VIOLENCE_GRAPHIC
     var selectedCategory by remember(target.targetId) { mutableStateOf(defaultCategory) }
     var detailNote by remember(target.targetId) { mutableStateOf("") }
 
-    val availableCategories = remember(target.targetType) {
-        if (target.targetType == "PRODUCT") {
-            listOf(
-                ModerationScopes.MARKETPLACE_SAFETY,
-                ModerationScopes.VIOLENCE_GRAPHIC,
-                ModerationScopes.SEXUAL_NUDITY,
-                ModerationScopes.HARASSMENT_SPAM
-            )
-        } else {
-            listOf(
-                ModerationScopes.VIOLENCE_GRAPHIC,
-                ModerationScopes.SEXUAL_NUDITY,
-                ModerationScopes.HARASSMENT_SPAM
-            )
-        }
+    val availableCategories = remember {
+        listOf(
+            ModerationScopes.VIOLENCE_GRAPHIC,
+            ModerationScopes.SEXUAL_NUDITY,
+            ModerationScopes.HARASSMENT_SPAM
+        )
     }
 
     ModalBottomSheet(
@@ -768,10 +755,7 @@ fun ModerationQueueSheet(
                                             Text("Dismiss", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                         }
                                         val canDeleteTarget = isAdminModeActive ||
-                                            currentRole == MomiRoles.MODERATOR ||
-                                            (currentRole == MomiRoles.EDITOR &&
-                                                report.targetType == "PRODUCT" &&
-                                                enrolledScopes.contains(ModerationScopes.MARKETPLACE_SAFETY))
+                                            currentRole == MomiRoles.MODERATOR
                                         if (canDeleteTarget) {
                                             Button(
                                                 onClick = {

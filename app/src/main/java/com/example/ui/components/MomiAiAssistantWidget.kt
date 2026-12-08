@@ -385,7 +385,7 @@ fun MomiAiAssistantBottomSheet(
                                 .padding(14.dp)
                         ) {
                             Text(
-                                text = "Ask me anything about creating posts, growing Pages & Groups, playing/uploading clips, sending media messages, or selling on Momi Marketplace.",
+                                text = "Ask me anything about creating posts, growing Pages & Groups, playing/uploading clips, sending media messages, or going Live on Momi.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )

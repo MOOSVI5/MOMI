@@ -396,27 +396,6 @@ fun MomiAnchoredExploreBanner(
 }
 
 @Composable
-fun MomiMarketplaceBanner(
-    monetizationConfig: AdMonetizationConfig = AdMonetizationConfig(),
-    modifier: Modifier = Modifier
-) {
-    val sdkReady by MomiAdSession.isInitialized.collectAsState()
-    val admobUnitId = remember(monetizationConfig) { resolveAdMobBannerUnitId(monetizationConfig) }
-    var failed by remember(monetizationConfig.admobEnabled, admobUnitId) {
-        mutableStateOf(!monetizationConfig.admobEnabled || admobUnitId.isBlank())
-    }
-
-    if (!sdkReady || failed) return
-
-    AdMobAnchoredStrip(
-        unitId = admobUnitId,
-        tag = "marketplace_ad_banner",
-        onFailedToFill = { failed = true },
-        modifier = modifier
-    )
-}
-
-@Composable
 private fun AdMobAnchoredStrip(
     unitId: String,
     tag: String,

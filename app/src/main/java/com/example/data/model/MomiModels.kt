@@ -27,14 +27,12 @@ object ModerationScopes {
     const val VIOLENCE_GRAPHIC = "VIOLENCE_GRAPHIC"
     const val SEXUAL_NUDITY = "SEXUAL_NUDITY"
     const val HARASSMENT_SPAM = "HARASSMENT_SPAM"
-    const val MARKETPLACE_SAFETY = "MARKETPLACE_SAFETY"
     const val EDITORIAL_CURATION = "EDITORIAL_CURATION"
 
     val SURVEILLANCE_SCOPES = listOf(
         VIOLENCE_GRAPHIC,
         SEXUAL_NUDITY,
-        HARASSMENT_SPAM,
-        MARKETPLACE_SAFETY
+        HARASSMENT_SPAM
     )
 
     val ALL_SCOPES = SURVEILLANCE_SCOPES + EDITORIAL_CURATION
@@ -43,7 +41,6 @@ object ModerationScopes {
         VIOLENCE_GRAPHIC -> "Violent & Graphic"
         SEXUAL_NUDITY -> "Sexual & Explicit"
         HARASSMENT_SPAM -> "Harassment & Spam"
-        MARKETPLACE_SAFETY -> "Marketplace Safety"
         EDITORIAL_CURATION -> "Editorial Curation"
         else -> scope
     }
@@ -52,8 +49,7 @@ object ModerationScopes {
         VIOLENCE_GRAPHIC -> "Review & remove reported gore, violence, or graphic posts"
         SEXUAL_NUDITY -> "Review & remove reported adult, sexual, or NSFW uploads"
         HARASSMENT_SPAM -> "Review & remove reported abuse, hate, or spam content"
-        MARKETPLACE_SAFETY -> "Surveil & remove unsafe or prohibited Marketplace items"
-        EDITORIAL_CURATION -> "Feature top Marketplace deals as Editor's Picks"
+        EDITORIAL_CURATION -> "Highlight featured community posts & creators"
         else -> ""
     }
 }
@@ -754,87 +750,6 @@ object MomiCreditCatalog {
         else -> "Standard Member"
     }
 }
-
-data class MerchantAccount(
-    val id: String = "",
-    val userId: String = "",
-    val ownerUsername: String = "",
-    val storeName: String = "",
-    val tagline: String = "",
-    val category: String = "Collectibles",
-    val location: String = "",
-    val avatarKey: String = "avatar_aria",
-    val avatarUrl: String? = null,
-    val avatarData: String? = null,
-    val isVerified: Boolean = false,
-    val verifiedByEmail: String? = null,
-    val totalSales: Long = 0L,
-    val createdAt: Timestamp? = null,
-    val updatedAt: Timestamp? = null
-)
-
-data class MarketProduct(
-    val id: String = "",
-    val sellerUid: String = "",
-    val sellerUsername: String = "",
-    val storeName: String = "",
-    val sellerVerified: Boolean = false,
-    val title: String = "",
-    val description: String = "",
-    val category: String = "Collectibles",
-    val priceUsd: Double = 0.0,
-    val originalPriceUsd: Double = 0.0,
-    val discountPercent: Long = 0L,
-    val freeShipping: Boolean = true,
-    val imageKey: String = "img_post_coastal",
-    val imageUrl: String? = null,
-    val imageData: String? = null,
-    val extraImageUrls: List<String> = emptyList(),
-    val extraImageDatas: List<String> = emptyList(),
-    val videoUrl: String? = null,
-    val videoData: String? = null,
-    val videoChunksCount: Long = 0L,
-    val videoDurationMs: Long = 0L,
-    val stockCount: Long = 1L,
-    val isFeatured: Boolean = false,
-    val createdAt: Timestamp? = null,
-    val updatedAt: Timestamp? = null
-) {
-    val isVideoProduct: Boolean
-        get() = !videoUrl.isNullOrBlank() || !videoData.isNullOrBlank() || videoChunksCount > 0L
-
-    val allProductFrames: List<MediaFrame>
-        get() {
-            val frames = mutableListOf(MediaFrame(imageKey = imageKey, imageData = imageData, imageUrl = imageUrl))
-            val extraCount = maxOf(extraImageDatas.size, extraImageUrls.size)
-            for (i in 0 until extraCount) {
-                val data = extraImageDatas.getOrNull(i)
-                val url = extraImageUrls.getOrNull(i)
-                if (!data.isNullOrBlank() || !url.isNullOrBlank()) {
-                    frames.add(MediaFrame(imageKey = imageKey, imageData = data, imageUrl = url))
-                }
-            }
-            return frames
-        }
-}
-
-data class MarketOrder(
-    val id: String = "",
-    val buyerUid: String = "",
-    val buyerUsername: String = "",
-    val sellerUid: String = "",
-    val sellerStoreName: String = "",
-    val productId: String = "",
-    val productTitle: String = "",
-    val productImageKey: String = "img_post_coastal",
-    val productImageUrl: String? = null,
-    val productImageData: String? = null,
-    val priceUsd: Double = 0.0,
-    val shippingAddress: String = "",
-    val status: String = "PLACED",
-    val createdAt: Timestamp? = null,
-    val updatedAt: Timestamp? = null
-)
 
 data class ContentReport(
     val id: String = "",

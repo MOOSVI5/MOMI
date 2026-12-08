@@ -22,9 +22,6 @@ import com.example.data.model.LiveComment
 import com.example.data.model.LiveFrame
 import com.example.data.model.LiveGiftItem
 import com.example.data.model.LiveStream
-import com.example.data.model.MarketOrder
-import com.example.data.model.MarketProduct
-import com.example.data.model.MerchantAccount
 import com.example.data.model.MessageThread
 import com.example.data.model.ModerationScopes
 import com.example.data.model.MomiCreditCatalog
@@ -137,7 +134,7 @@ class MomiViewModel(
             AiAssistantTurn(
                 id = "welcome_ai",
                 isUser = false,
-                text = "Hi! I'm Momi Assistant. Ask me to write captions, explain Marketplace verification, troubleshoot clips, or guide you through Momi features."
+                text = "Hi! I'm Momi Assistant. Ask me to write captions, set up Pages & Groups, troubleshoot clips, or guide you through Momi features."
             )
         )
     )
@@ -155,7 +152,7 @@ class MomiViewModel(
     private val _isCheckingAiStatus = MutableStateFlow(false)
     val isCheckingAiStatus: StateFlow<Boolean> = _isCheckingAiStatus.asStateFlow()
 
-    // In-memory stream caches so quota/transient errors NEVER wipe visible posts, profiles, or orders
+    // In-memory stream caches so quota/transient errors NEVER wipe visible posts or profiles
     private val cachedFollows = MutableStateFlow<List<FollowEdge>>(emptyList())
     private val cachedProfile = MutableStateFlow<UserProfile?>(null)
     private val cachedProfiles = MutableStateFlow<List<UserProfile>>(emptyList())
@@ -165,9 +162,6 @@ class MomiViewModel(
     private val cachedLiveStreams = MutableStateFlow<List<LiveStream>>(emptyList())
     private val cachedNotifications = MutableStateFlow<List<NotificationItem>>(emptyList())
     private val cachedThreads = MutableStateFlow<List<MessageThread>>(emptyList())
-    private val cachedMerchants = MutableStateFlow<List<MerchantAccount>>(emptyList())
-    private val cachedProducts = MutableStateFlow<List<MarketProduct>>(emptyList())
-    private val cachedOrders = MutableStateFlow<List<MarketOrder>>(emptyList())
     private val cachedContentReports = MutableStateFlow<List<ContentReport>>(emptyList())
     private val cachedWallet = MutableStateFlow<UserWallet?>(null)
     private val cachedCreditTransactions = MutableStateFlow<List<CreditTransaction>>(emptyList())
@@ -192,9 +186,6 @@ class MomiViewModel(
     private val supaLiveStreams = MutableStateFlow<List<LiveStream>>(emptyList())
     private val supaNotifications = MutableStateFlow<List<NotificationItem>>(emptyList())
     private val supaThreads = MutableStateFlow<List<MessageThread>>(emptyList())
-    private val supaMerchants = MutableStateFlow<List<MerchantAccount>>(emptyList())
-    private val supaProducts = MutableStateFlow<List<MarketProduct>>(emptyList())
-    private val supaOrders = MutableStateFlow<List<MarketOrder>>(emptyList())
     private val supaContentReports = MutableStateFlow<List<ContentReport>>(emptyList())
     private val supaWallet = MutableStateFlow<UserWallet?>(null)
     private val supaCreditTransactions = MutableStateFlow<List<CreditTransaction>>(emptyList())
@@ -916,14 +907,6 @@ class MomiViewModel(
             scopes.any { it in ModerationScopes.SURVEILLANCE_SCOPES })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), isOwnerAccount)
 
-    val canCurateMarketplace: StateFlow<Boolean> = combine(
-        isAdminModeActive,
-        currentUserRole,
-        currentModerationScopes
-    ) { adminActive, role, scopes ->
-        adminActive || (role == MomiRoles.EDITOR && scopes.contains(ModerationScopes.EDITORIAL_CURATION))
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), isOwnerAccount)
-
     val contentReports: StateFlow<List<ContentReport>> = canAccessModerationQueue
         .flatMapLatest { canView ->
             if (!canView) flowOf(emptyList()) else supaContentReports
@@ -1199,27 +1182,6 @@ class MomiViewModel(
             list.filter { it.isUnreadFor(currentUserId) }.sumOf { it.unreadCount.toInt() }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0)
-
-    val merchants: StateFlow<List<MerchantAccount>> = supaMerchants
-
-    val marketProducts: StateFlow<List<MarketProduct>> = combine(
-        supaProducts,
-        merchants
-    ) { products, merchantList ->
-        val merchantByUid = merchantList.associateBy { it.userId }
-        products.distinctBy { it.id }.map { product ->
-            val seller = merchantByUid[product.sellerUid]
-            product.copy(sellerVerified = seller?.isVerified ?: false)
-        }
-    }
-        .catch { error ->
-            val root = unwrapOrRethrowCancellation(error)
-            Log.w(TAG, "Error combining marketplace products", root)
-            emit(cachedProducts.value)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
-
-    val marketOrders: StateFlow<List<MarketOrder>> = supaOrders
 
     val wallet: StateFlow<UserWallet?> = supaWallet
 
@@ -2634,10 +2596,6 @@ class MomiViewModel(
                         supabaseBackend.deletePost(report.targetId)
                         supaPosts.update { list -> list.filterNot { it.id == report.targetId } }
                     }
-                    "PRODUCT" -> {
-                        supabaseBackend.deleteProduct(report.targetId)
-                        supaProducts.update { list -> list.filterNot { it.id == report.targetId } }
-                    }
                 }
             }
             val updated = report.copy(
@@ -2709,23 +2667,11 @@ class MomiViewModel(
     fun startDirectChatWithUid(targetUid: String, onOpened: (MessageThread) -> Unit) {
         if (targetUid.isBlank() || targetUid == currentUserId) return
         val existingProfile = allProfiles.value.firstOrNull { it.userId == targetUid }
-            ?: merchants.value.firstOrNull { it.userId == targetUid }?.let { m ->
-                UserProfile(
-                    id = m.userId,
-                    userId = m.userId,
-                    username = m.ownerUsername.ifBlank { "merchant" },
-                    displayName = m.storeName.ifBlank { m.ownerUsername },
-                    avatarKey = m.avatarKey,
-                    avatarUrl = m.avatarUrl,
-                    avatarData = m.avatarData,
-                    isVerified = m.isVerified
-                )
-            }
             ?: UserProfile(
                 id = targetUid,
                 userId = targetUid,
-                username = "seller",
-                displayName = "Momi Seller",
+                username = "creator",
+                displayName = "Momi Creator",
                 avatarKey = MediaAssets.avatarKeyForUid(targetUid)
             )
         startDirectChat(existingProfile, onOpened)
@@ -2895,228 +2841,6 @@ class MomiViewModel(
                 }
                 .onFailure { _errorMessage.value = unwrapErrorMessage(it, "Could not send voice note") }
             _isSendingChatMedia.value = false
-        }
-    }
-
-    fun createOrUpdateMerchant(
-        storeName: String,
-        tagline: String,
-        category: String,
-        location: String,
-        onComplete: (Boolean) -> Unit
-    ) {
-        val currentProfile = fallbackProfile()
-        viewModelScope.launch {
-            val existing = supaMerchants.value.firstOrNull { it.userId == currentUserId }
-            val merchant = MerchantAccount(
-                id = currentUserId,
-                userId = currentUserId,
-                ownerUsername = currentProfile.username,
-                storeName = storeName.trim().take(80),
-                tagline = tagline.trim().take(160),
-                category = category.trim().take(60),
-                location = location.trim().take(80),
-                avatarKey = currentProfile.avatarKey,
-                avatarUrl = currentProfile.avatarUrl,
-                avatarData = currentProfile.avatarData,
-                isVerified = existing?.isVerified ?: false,
-                createdAt = existing?.createdAt ?: Timestamp.now()
-            )
-            supabaseBackend.upsertMerchant(merchant)
-                .onSuccess {
-                    supaMerchants.update { list -> listOf(merchant) + list.filterNot { it.userId == merchant.userId } }
-                    _statusNotice.value = "Merchant storefront saved!"
-                    onComplete(true)
-                }
-                .onFailure {
-                    _errorMessage.value = unwrapErrorMessage(it, "Could not save merchant account")
-                    onComplete(false)
-                }
-        }
-    }
-
-    fun setMerchantVerified(merchantUid: String, verified: Boolean) {
-        if (!isAdminModeActive.value) {
-            _errorMessage.value = "Switch to Admin View to verify merchant storefronts."
-            return
-        }
-        viewModelScope.launch {
-            val adminEmail = initialEmail ?: "syali6511@gmail.com"
-            supabaseClient.patchRows(
-                "merchants",
-                "user_id=eq.${java.net.URLEncoder.encode(merchantUid, "UTF-8")}",
-                mapOf("is_verified" to verified, "verified_by_email" to adminEmail)
-            ).onSuccess {
-                supaMerchants.update { list -> list.map { if (it.userId == merchantUid) it.copy(isVerified = verified) else it } }
-            }.onFailure {
-                _errorMessage.value = unwrapErrorMessage(it, "Could not update merchant verification")
-            }
-        }
-    }
-
-    fun setProductFeatured(productId: String, featured: Boolean) {
-        if (!canCurateMarketplace.value) {
-            _errorMessage.value = "Only Admin or enrolled Editors can feature deals."
-            return
-        }
-        viewModelScope.launch {
-            supabaseClient.patchRows(
-                "market_products",
-                "id=eq.${java.net.URLEncoder.encode(productId, "UTF-8")}",
-                mapOf("is_featured" to featured)
-            ).onSuccess {
-                supaProducts.update { list -> list.map { if (it.id == productId) it.copy(isFeatured = featured) else it } }
-                _statusNotice.value = if (featured) "Added to Editor's Picks!" else "Removed from Editor's Picks."
-            }.onFailure {
-                _errorMessage.value = unwrapErrorMessage(it, "Could not update featured status")
-            }
-        }
-    }
-
-    fun publishMarketProduct(
-        context: Context,
-        merchant: MerchantAccount,
-        title: String,
-        description: String,
-        category: String,
-        priceUsd: Double,
-        originalPriceUsd: Double,
-        freeShipping: Boolean,
-        imagePaths: List<String>,
-        localVideoPath: String?,
-        videoDurationMs: Long,
-        stockCount: Long,
-        onComplete: (Boolean) -> Unit
-    ) {
-        val currentProfile = fallbackProfile()
-        val cleanPaths = imagePaths.filter { it.isNotBlank() }.take(5)
-        viewModelScope.launch {
-            try {
-                val productId = "prod_${UUID.randomUUID()}"
-                val uploaded = supabaseBackend.prepareAndUploadPostMedia(
-                    context = context.applicationContext,
-                    mediaId = productId,
-                    localImagePath = cleanPaths.firstOrNull(),
-                    localExtraImagePaths = cleanPaths.drop(1),
-                    mediaType = if (!localVideoPath.isNullOrBlank()) "VIDEO" else "IMAGE",
-                    localVideoPath = localVideoPath,
-                    localAudioPath = null,
-                    ownerUid = currentUserId,
-                    onProgressStatus = { status -> _mediaUploadStatus.value = status }
-                )
-                if (uploaded.failureReason != null ||
-                    (!localVideoPath.isNullOrBlank() && uploaded.videoUrl == null && uploaded.videoDataFallback == null)
-                ) {
-                    _errorMessage.value = uploaded.failureReason ?: "Could not prepare product video."
-                    onComplete(false)
-                    return@launch
-                }
-                val product = MarketProduct(
-                    id = productId,
-                    sellerUid = currentUserId,
-                    sellerUsername = currentProfile.username,
-                    storeName = merchant.storeName,
-                    sellerVerified = merchant.isVerified,
-                    title = title.trim().take(100),
-                    description = description.trim().take(1000),
-                    category = category,
-                    priceUsd = priceUsd,
-                    originalPriceUsd = originalPriceUsd,
-                    freeShipping = freeShipping,
-                    imageUrl = uploaded.imageUrl,
-                    imageData = uploaded.imageDataFallback,
-                    extraImageUrls = uploaded.extraImageUrls,
-                    extraImageDatas = uploaded.extraImageDatasFallback,
-                    videoUrl = uploaded.videoUrl,
-                    videoData = uploaded.videoDataFallback,
-                    videoChunksCount = uploaded.videoChunksFallback.size.toLong(),
-                    videoDurationMs = uploaded.normalizedDurationMs ?: videoDurationMs,
-                    stockCount = stockCount.coerceAtLeast(1L),
-                    isFeatured = false,
-                    createdAt = Timestamp.now()
-                )
-                supabaseBackend.upsertProduct(product)
-                    .onSuccess {
-                        supaProducts.update { list -> listOf(product) + list.filterNot { it.id == product.id } }
-                        _statusNotice.value = "Listing published to Momi Marketplace!"
-                        onComplete(true)
-                    }
-                    .onFailure {
-                        _errorMessage.value = unwrapErrorMessage(it, "Could not publish product listing")
-                        onComplete(false)
-                    }
-            } finally {
-                _mediaUploadStatus.value = null
-            }
-        }
-    }
-
-    fun deleteMarketProduct(productId: String) {
-        viewModelScope.launch {
-            supabaseBackend.deleteProduct(productId)
-                .onSuccess { supaProducts.update { list -> list.filterNot { it.id == productId } } }
-                .onFailure { _errorMessage.value = unwrapErrorMessage(it, "Could not delete listing") }
-        }
-    }
-
-    fun placeMarketOrder(product: MarketProduct, shippingAddress: String, onComplete: (Boolean) -> Unit) {
-        val currentProfile = fallbackProfile()
-        viewModelScope.launch {
-            val order = MarketOrder(
-                id = "ord_${UUID.randomUUID()}",
-                productId = product.id,
-                productTitle = product.title,
-                productImageKey = product.imageKey,
-                productImageUrl = product.imageUrl,
-                productImageData = product.imageData,
-                priceUsd = product.priceUsd,
-                buyerUid = currentUserId,
-                buyerUsername = currentProfile.username,
-                sellerUid = product.sellerUid,
-                sellerStoreName = product.storeName,
-                shippingAddress = shippingAddress.trim().take(240),
-                status = "PLACED",
-                createdAt = Timestamp.now()
-            )
-            supabaseBackend.upsertOrder(order)
-                .onSuccess {
-                    supaOrders.update { list -> listOf(order) + list }
-                    supabaseBackend.sendNotification(
-                        NotificationItem(
-                            id = "ord_${order.id}",
-                            userId = product.sellerUid,
-                            actorUid = currentUserId,
-                            actorUsername = currentProfile.username,
-                            actorAvatarKey = currentProfile.avatarKey,
-                            message = "ordered ${product.title}",
-                            timeLabel = "Just now",
-                            section = "Today",
-                            previewImageKey = product.imageKey,
-                            isUnread = true,
-                            createdAt = Timestamp.now()
-                        )
-                    )
-                    _statusNotice.value = "Order placed with ${product.storeName}!"
-                    onComplete(true)
-                }
-                .onFailure {
-                    _errorMessage.value = unwrapErrorMessage(it, "Could not place order")
-                    onComplete(false)
-                }
-        }
-    }
-
-    fun updateMarketOrderStatus(orderId: String, nextStatus: String) {
-        viewModelScope.launch {
-            supabaseClient.patchRows(
-                "market_orders",
-                "id=eq.${java.net.URLEncoder.encode(orderId, "UTF-8")}",
-                mapOf("status" to nextStatus)
-            ).onSuccess {
-                supaOrders.update { list -> list.map { if (it.id == orderId) it.copy(status = nextStatus) else it } }
-            }.onFailure {
-                _errorMessage.value = unwrapErrorMessage(it, "Could not update order status")
-            }
         }
     }
 
@@ -4109,8 +3833,6 @@ class MomiViewModel(
             profiles = allProfiles.value.ifEmpty { cachedProfiles.value },
             posts = allPosts.value.ifEmpty { cachedRawPosts.value },
             stories = stories.value.ifEmpty { cachedStories.value },
-            merchants = merchants.value.ifEmpty { cachedMerchants.value },
-            products = marketProducts.value.ifEmpty { cachedProducts.value },
             wallet = wallet.value ?: cachedWallet.value,
             monetizationConfig = monetizationConfig.value
         )
@@ -5264,16 +4986,6 @@ class MomiViewModel(
                     supaStories.value = validStories
                     cachedStories.value = validStories
                 }
-                if ("market_products" !in failed) {
-                    val distinctProducts = bundle.products.distinctBy { it.id }
-                    supaProducts.value = distinctProducts
-                    cachedProducts.value = distinctProducts
-                }
-                if ("merchants" !in failed) {
-                    val distinctMerchants = bundle.merchants.distinctBy { it.userId }
-                    supaMerchants.value = distinctMerchants
-                    cachedMerchants.value = distinctMerchants
-                }
                 if ("live_streams" !in failed) {
                     val distinctStreams = bundle.liveStreams.distinctBy { it.id }
                     supaLiveStreams.value = distinctStreams
@@ -5325,11 +5037,6 @@ class MomiViewModel(
                     val distinctThreads = bundle.threads.distinctBy { it.id }
                     supaThreads.value = distinctThreads
                     cachedThreads.value = distinctThreads
-                }
-                if ("market_orders" !in failed) {
-                    val distinctOrders = bundle.orders.distinctBy { it.id }
-                    supaOrders.value = distinctOrders
-                    cachedOrders.value = distinctOrders
                 }
                 if ("pages" !in failed) supaPages.value = bundle.pages.distinctBy { it.id }
                 if ("page_follows" !in failed) supaPageFollowedIds.value = bundle.pageFollowedIds
@@ -5437,8 +5144,6 @@ class MomiViewModel(
                 profiles = (cachedProfiles.value + supaProfiles.value).distinctBy { it.userId },
                 posts = (cachedRawPosts.value + supaPosts.value).distinctBy { it.id },
                 stories = (cachedStories.value + supaStories.value).distinctBy { it.id },
-                merchants = (cachedMerchants.value + supaMerchants.value).distinctBy { it.userId },
-                products = (cachedProducts.value + supaProducts.value).distinctBy { it.id },
                 monetizationConfig = cachedMonetizationConfig.value,
                 accessToken = MomiSupabaseClient.activeSession?.accessToken
             ).onSuccess { msg ->

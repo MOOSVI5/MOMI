@@ -1,8 +1,6 @@
 package com.example
 
 import com.example.data.model.AdMonetizationConfig
-import com.example.data.model.MarketProduct
-import com.example.data.model.MerchantAccount
 import com.example.data.model.Post
 import com.example.data.model.Story
 import com.example.data.model.UserProfile
@@ -110,22 +108,6 @@ class SupabaseMigrationTest {
             userId = "uid_1",
             username = "elena.maris"
         )
-        val merchant = MerchantAccount(
-            id = "uid_1",
-            userId = "uid_1",
-            ownerUsername = "ali.momi",
-            storeName = "Ali Studio",
-            isVerified = true
-        )
-        val product = MarketProduct(
-            id = "prod_1",
-            sellerUid = "uid_1",
-            sellerUsername = "ali.momi",
-            storeName = "Ali Studio",
-            title = "Camera Strap",
-            priceUsd = 29.99,
-            isFeatured = true
-        )
         val wallet = UserWallet(
             id = "uid_1",
             userId = "uid_1",
@@ -142,8 +124,6 @@ class SupabaseMigrationTest {
             profiles = listOf(profile),
             posts = listOf(realPost, showcasePost),
             stories = listOf(story, showcaseStory),
-            merchants = listOf(merchant),
-            products = listOf(product),
             wallet = wallet,
             monetizationConfig = cfg
         )
@@ -154,8 +134,6 @@ class SupabaseMigrationTest {
         assertEquals(1, tables["profiles"]?.size)
         assertEquals(1, tables["posts"]?.size)
         assertEquals(1, tables["stories"]?.size)
-        assertEquals(1, tables["merchants"]?.size)
-        assertEquals(1, tables["market_products"]?.size)
         assertEquals(1, tables["wallets"]?.size)
         assertEquals(1, tables["app_config"]?.size)
 
@@ -171,8 +149,6 @@ class SupabaseMigrationTest {
             profiles = listOf(profile),
             posts = listOf(realPost, showcasePost),
             stories = listOf(story, showcaseStory),
-            merchants = listOf(merchant),
-            products = listOf(product),
             wallet = wallet,
             monetizationConfig = cfg
         )

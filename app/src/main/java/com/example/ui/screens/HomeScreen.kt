@@ -41,7 +41,6 @@ import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -96,7 +95,6 @@ fun HomeScreen(
     unreadNotificationCount: Int,
     unreadMessageCount: Int,
     onOpenSearch: () -> Unit = {},
-    onOpenMarketplace: () -> Unit = {},
     onOpenCommunities: () -> Unit = {},
     onOpenAiAssistant: () -> Unit = {},
     onOpenNotifications: () -> Unit,
@@ -345,20 +343,6 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.Filled.Groups,
                             contentDescription = "Open Pages and Groups",
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onOpenMarketplace,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("home_marketplace_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Storefront,
-                            contentDescription = "Open Momi Marketplace",
                             tint = MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier.size(24.dp)
                         )

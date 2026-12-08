@@ -37,10 +37,10 @@ class MomiAiAssistantRepository(
     private val httpClient: OkHttpClient = defaultHttpClient
 ) {
     private val systemPrompt =
-        "You are Momi Assistant, the built-in creator & marketplace helper inside the Momi app. " +
+        "You are Momi Assistant, the built-in creator helper inside the Momi app. " +
             "Help creators write catchy photo/clip captions, set up Creator Pages & Community Groups, " +
             "go live, troubleshoot video uploads (compressed MP4), explain multi-image carousels, " +
-            "Studio Music tracks, voice/video DMs, and guide buyers and verified merchants on Momi Marketplace. " +
+            "Studio Music tracks, and voice/video DMs. " +
             "Keep replies concise, friendly, accurate to Momi, and actionable."
 
     private fun resolveActiveApiKey(userOverrideKey: String = ""): String {
@@ -172,11 +172,11 @@ class MomiAiAssistantRepository(
                     "• Tap any video card on Home or Reels to start playback immediately.\n" +
                     "• If an older draft shows loading, pull down to refresh so Supabase fetches the latest media URL."
             }
-            listOf("monetiz", "earn", "admob", "credit", "wallet", "market", "sell", "shop").any { q.contains(it) } -> {
+            listOf("monetiz", "earn", "admob", "credit", "wallet").any { q.contains(it) } -> {
                 "Ways to monetize on Momi:\n" +
                     "1. Open Owner Admin Console -> Play & Ads to configure AdMob Banner/MREC/Interstitial Unit IDs.\n" +
-                    "2. Sell digital or physical items in Momi Marketplace with verified merchant badges.\n" +
-                    "3. Enable creator gifts & Credits inside Wallet and Live rooms."
+                    "2. Enable creator gifts & Credits inside Wallet and Live rooms.\n" +
+                    "3. Boost top posts and clips using Momi Credits."
             }
             listOf("story", "stories", "24", "expire").any { q.contains(it) } -> {
                 "Momi Stories stay visible for exactly 24 hours from publish time, then expire automatically. Tap '+' on Your Story to publish a photo story anytime."
@@ -189,7 +189,7 @@ class MomiAiAssistantRepository(
                     "• Captions & Reels ideas (ask: \"Write a caption for my café clip\")\n" +
                     "• Pages & Community Groups growth tips\n" +
                     "• Video playback & upload troubleshooting\n" +
-                    "• AdMob monetization & Marketplace setup\n\n" +
+                    "• AdMob monetization & Creator Credits setup\n\n" +
                     "Tip: For open-ended AI brainstorming, tap 'Gemini Key' above to paste a Google Gemini API key anytime."
             }
         }

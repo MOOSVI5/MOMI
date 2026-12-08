@@ -13,9 +13,6 @@ import com.example.data.model.LiveComment
 import com.example.data.model.LiveFrame
 import com.example.data.model.LiveGiftItem
 import com.example.data.model.LiveStream
-import com.example.data.model.MarketOrder
-import com.example.data.model.MarketProduct
-import com.example.data.model.MerchantAccount
 import com.example.data.model.MessageThread
 import com.example.data.model.MomiCreditCatalog
 import com.example.data.model.MomiGroup
@@ -402,22 +399,6 @@ class SupabasePrimaryBackend(
     suspend fun sendLiveComment(streamId: String, comment: LiveComment): Result<Unit> =
         client.upsertRows("live_comments", listOf(MomiSupabaseSchema.toLiveCommentRow(streamId, comment)), onConflict = "id").map { Unit }
 
-    suspend fun upsertMerchant(merchant: MerchantAccount): Result<Unit> {
-        client.ensureProfileExists(merchant.userId, merchant.ownerUsername, merchant.storeName, merchant.avatarKey, merchant.avatarUrl)
-        return client.upsertRows("merchants", listOf(MomiSupabaseSchema.toMerchantRow(merchant)), onConflict = "user_id").map { Unit }
-    }
-
-    suspend fun upsertProduct(product: MarketProduct): Result<Unit> {
-        client.ensureProfileExists(product.sellerUid, product.sellerUsername, product.storeName)
-        return client.upsertRows("market_products", listOf(MomiSupabaseSchema.toMarketProductRow(product)), onConflict = "id").map { Unit }
-    }
-
-    suspend fun deleteProduct(productId: String): Result<Unit> =
-        client.deleteRows("market_products", "id=eq.${urlEncode(productId)}")
-
-    suspend fun upsertOrder(order: MarketOrder): Result<Unit> =
-        client.upsertRows("market_orders", listOf(MomiSupabaseSchema.toMarketOrderRow(order)), onConflict = "id").map { Unit }
-
     suspend fun upsertReport(report: ContentReport): Result<Unit> =
         client.upsertRows("content_reports", listOf(MomiSupabaseSchema.toContentReportRow(report)), onConflict = "id").map { Unit }
 
@@ -770,7 +751,6 @@ class SupabasePrimaryBackend(
 
             client.deleteRows("posts", "id=like.seed_post_*")
             client.deleteRows("stories", "id=like.seed_story_*")
-            client.deleteRows("market_products", "id=like.seed_prod_*")
 
             toRemove.forEach { target ->
                 val encUid = urlEncode(target.userId)
@@ -778,7 +758,6 @@ class SupabasePrimaryBackend(
                 client.deleteRows("threads", "or=(user_a_id.eq.$encUid,user_b_id.eq.$encUid)")
                 client.deleteRows("pages", "owner_uid=eq.$encUid")
                 client.deleteRows("groups", "owner_uid=eq.$encUid")
-                client.deleteRows("market_orders", "or=(buyer_uid.eq.$encUid,seller_uid.eq.$encUid)")
                 client.deleteRows("credit_transactions", "or=(sender_uid.eq.$encUid,recipient_uid.eq.$encUid)")
                 client.deleteRows("content_reports", "or=(reporter_uid.eq.$encUid,target_uid.eq.$encUid)")
                 client.deleteRows("profiles", "user_id=eq.$encUid").getOrThrow()
