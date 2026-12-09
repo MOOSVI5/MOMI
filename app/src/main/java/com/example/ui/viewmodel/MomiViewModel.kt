@@ -2088,6 +2088,9 @@ class MomiViewModel(
         audioTitle: String,
         localAudioPath: String?,
         filterTag: String,
+        brightness: Float = 0f,
+        contrast: Float = 1f,
+        warmth: Float = 0f,
         aspectRatio: String = "1:1",
         taggedUsernames: List<String> = emptyList(),
         hashtags: List<String> = emptyList(),
@@ -2127,6 +2130,9 @@ class MomiViewModel(
                     localVideoPath = localVideoPath,
                     localAudioPath = localAudioPath,
                     filterTag = filterTag,
+                    brightness = brightness,
+                    contrast = contrast,
+                    warmth = warmth,
                     ownerUid = currentUserId,
                     onProgressStatus = { status -> _mediaUploadStatus.value = status }
                 )
@@ -2208,6 +2214,10 @@ class MomiViewModel(
         audioTitle: String,
         localAudioPath: String?,
         caption: String,
+        filterTag: String = "NONE",
+        brightness: Float = 0f,
+        contrast: Float = 1f,
+        warmth: Float = 0f,
         backgroundColorKey: String = "",
         textOverlay: String = "",
         textOverlayStyle: String = "D",
@@ -2216,6 +2226,7 @@ class MomiViewModel(
     ) {
         val currentProfile = fallbackProfile()
         val cleanBgKey = backgroundColorKey.trim().lowercase()
+        val cleanFilterTag = filterTag.trim().uppercase().ifBlank { "NONE" }
         val isColorCanvas = cleanBgKey.isNotBlank()
         val effectiveMediaType = if (isColorCanvas) "IMAGE" else mediaType
         val effectiveLocalImagePath = if (isColorCanvas) null else localImagePath
@@ -2241,6 +2252,10 @@ class MomiViewModel(
                         mediaType = effectiveMediaType,
                         localVideoPath = effectiveLocalVideoPath,
                         localAudioPath = localAudioPath,
+                        filterTag = cleanFilterTag,
+                        brightness = brightness,
+                        contrast = contrast,
+                        warmth = warmth,
                         ownerUid = currentUserId,
                         onProgressStatus = { status -> _mediaUploadStatus.value = status }
                     )
@@ -2266,7 +2281,7 @@ class MomiViewModel(
                     username = currentProfile.username,
                     avatarKey = currentProfile.avatarKey,
                     avatarUrl = currentProfile.avatarUrl,
-                    imageKey = com.example.util.StoryOverlayCodec.encodeImageKey(imageKey, cleanBgKey),
+                    imageKey = com.example.util.StoryOverlayCodec.decodeBaseImageKey(imageKey),
                     imageUrl = uploaded.imageUrl,
                     imageData = uploaded.imageDataFallback,
                     mediaType = effectiveMediaType,
@@ -2277,6 +2292,7 @@ class MomiViewModel(
                     audioUrl = uploaded.audioUrl,
                     audioData = uploaded.audioDataFallback,
                     caption = caption.trim().take(240),
+                    filterTag = cleanFilterTag,
                     backgroundColorKey = cleanBgKey,
                     textOverlay = textOverlay.trim().take(160),
                     textOverlayStyle = textOverlayStyle,

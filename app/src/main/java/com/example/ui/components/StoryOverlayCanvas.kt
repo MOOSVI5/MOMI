@@ -32,13 +32,39 @@ import com.example.util.StoryTextOverlayStyle
 @Composable
 fun StoryColorBackground(
     backgroundColorKey: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    filterTag: String = "NONE",
+    brightness: Float = 0f,
+    contrast: Float = 1f,
+    warmth: Float = 0f
 ) {
-    val option = StoryBackgroundCatalog.byKey(backgroundColorKey)
-        ?: StoryBackgroundCatalog.options.first()
-    val startColor = Color(option.startColorArgb)
-    val endColor = Color(option.endColorArgb)
-    val glowColor = Color(option.accentGlowArgb)
+    val option = com.example.util.StoryBackgroundCatalog.byKey(backgroundColorKey)
+        ?: com.example.util.StoryBackgroundCatalog.options.first()
+    val hasGrade = filterTag.trim().uppercase().let { it.isNotBlank() && it != "NONE" } ||
+        kotlin.math.abs(brightness) >= 0.01f ||
+        kotlin.math.abs(contrast - 1f) >= 0.01f ||
+        kotlin.math.abs(warmth) >= 0.01f
+
+    val gradeMatrix = if (hasGrade) {
+        com.example.util.MediaAssets.composeEditMatrixValues(
+            filterTag = filterTag,
+            brightness = brightness,
+            contrast = contrast,
+            warmth = warmth
+        )
+    } else null
+
+    fun applyGrade(color: Color): Color {
+        val m = gradeMatrix ?: return color
+        val r = (m[0] * color.red + m[1] * color.green + m[2] * color.blue + m[4] / 255f).coerceIn(0f, 1f)
+        val g = (m[5] * color.red + m[6] * color.green + m[7] * color.blue + m[9] / 255f).coerceIn(0f, 1f)
+        val b = (m[10] * color.red + m[11] * color.green + m[12] * color.blue + m[14] / 255f).coerceIn(0f, 1f)
+        return Color(r, g, b, color.alpha)
+    }
+
+    val startColor = applyGrade(Color(option.startColorArgb))
+    val endColor = applyGrade(Color(option.endColorArgb))
+    val glowColor = applyGrade(Color(option.accentGlowArgb))
 
     Box(
         modifier = modifier

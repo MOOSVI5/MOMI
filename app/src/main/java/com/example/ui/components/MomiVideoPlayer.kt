@@ -193,6 +193,10 @@ fun MomiVideoPlayer(
     filterTag: String,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
+    brightness: Float = 0f,
+    contrast: Float = 1f,
+    warmth: Float = 0f,
+    applyVideoFilterEffects: Boolean = true,
     isPrebuffering: Boolean = false,
     videoUrl: String? = null,
     fallbackImageUrl: String? = null,
@@ -329,6 +333,34 @@ fun MomiVideoPlayer(
     val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
     val currentOnRequestPlay by rememberUpdatedState(onRequestPlay)
 
+    val isPrebakedVideo = remember(videoUrl, playableUri) {
+        videoUrl?.contains("_flt.", ignoreCase = true) == true
+    }
+    val activeVideoEffects = remember(filterTag, brightness, contrast, warmth, applyVideoFilterEffects, isPrebakedVideo) {
+        if (applyVideoFilterEffects && !isPrebakedVideo) {
+            MediaAssets.videoEffectsForFilter(
+                filterTag = filterTag,
+                brightness = brightness,
+                contrast = contrast,
+                warmth = warmth
+            )
+        } else {
+            emptyList()
+        }
+    }
+    val activeEffectsKey = remember(filterTag, brightness, contrast, warmth, applyVideoFilterEffects, isPrebakedVideo) {
+        if (!applyVideoFilterEffects || isPrebakedVideo) "NONE"
+        else "$filterTag|${(brightness * 100).toInt()}|${(contrast * 100).toInt()}|${(warmth * 100).toInt()}"
+    }
+    val livePosterColorFilter = remember(filterTag, brightness, contrast, warmth) {
+        MediaAssets.colorFilterForEdit(
+            filterTag = filterTag,
+            brightness = brightness,
+            contrast = contrast,
+            warmth = warmth
+        )
+    }
+
     Box(
         modifier = modifier
             .clipToBounds()
@@ -341,6 +373,7 @@ fun MomiVideoPlayer(
             imageData = fallbackImageData,
             imageUrl = fallbackImageUrl,
             filterTag = filterTag,
+            customColorFilter = livePosterColorFilter,
             contentDescription = "Video preview",
             contentScale = contentScale,
             modifier = Modifier
@@ -395,6 +428,7 @@ fun MomiVideoPlayer(
                         .apply {
                             repeatMode = Player.REPEAT_MODE_ONE
                             playWhenReady = isPlaying && !currentUserPaused
+                            runCatching { setVideoEffects(activeVideoEffects) }
                             setMediaItem(MediaItem.fromUri(activeUri))
                             prepare()
                         }
@@ -405,6 +439,21 @@ fun MomiVideoPlayer(
                     playbackFailed = true
                 }
             } else {
+            var appliedEffectsKey by remember(exoPlayer) { mutableStateOf(activeEffectsKey) }
+            LaunchedEffect(exoPlayer, activeEffectsKey) {
+                if (appliedEffectsKey != activeEffectsKey) {
+                    appliedEffectsKey = activeEffectsKey
+                    val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val shouldResumePlay = currentIsPlaying && !currentUserPaused
+                    runCatching {
+                        exoPlayer.setVideoEffects(activeVideoEffects)
+                        if (resumePos > 0L) exoPlayer.seekTo(resumePos)
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = shouldResumePlay
+                        if (shouldResumePlay) exoPlayer.play()
+                    }
+                }
+            }
             var firstFrameRendered by remember(exoPlayer) { mutableStateOf(false) }
 
             val musicPlayer = remember(playableMusicUri, retryNonce) {

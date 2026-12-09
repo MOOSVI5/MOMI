@@ -1007,7 +1007,7 @@ private fun LumaApp(
                                 initialCommunityName = initCommunityName,
                                 currentUserId = viewModel.currentUserId,
                                 onClose = { navController.popBackStack() },
-                                onPublishPost = { imageKey, localPath, extraImagePaths, mediaType, localVideoPath, videoDurationMs, audioTitle, localAudioPath, filter, aspectRatio, taggedUsernames, hashtags, caption, location, category, isReel, pageId, groupId, communityName, onFinished ->
+                                onPublishPost = { imageKey, localPath, extraImagePaths, mediaType, localVideoPath, videoDurationMs, audioTitle, localAudioPath, filter, brightness, contrast, warmth, aspectRatio, taggedUsernames, hashtags, caption, location, category, isReel, pageId, groupId, communityName, onFinished ->
                                     viewModel.createPost(
                                         context = context,
                                         imageKey = imageKey,
@@ -1019,6 +1019,9 @@ private fun LumaApp(
                                         audioTitle = audioTitle,
                                         localAudioPath = localAudioPath,
                                         filterTag = filter,
+                                        brightness = brightness,
+                                        contrast = contrast,
+                                        warmth = warmth,
                                         aspectRatio = aspectRatio,
                                         taggedUsernames = taggedUsernames,
                                         hashtags = hashtags,
@@ -1038,7 +1041,7 @@ private fun LumaApp(
                                         }
                                     }
                                 },
-                                onPublishStory = { imageKey, localPath, mediaType, localVideoPath, videoDurationMs, audioTitle, localAudioPath, caption, backgroundColorKey, textOverlay, textOverlayStyle, textOverlayPositionY, onFinished ->
+                                onPublishStory = { imageKey, localPath, mediaType, localVideoPath, videoDurationMs, audioTitle, localAudioPath, caption, filterTag, brightness, contrast, warmth, backgroundColorKey, textOverlay, textOverlayStyle, textOverlayPositionY, onFinished ->
                                     viewModel.createStory(
                                         context = context,
                                         imageKey = imageKey,
@@ -1049,6 +1052,10 @@ private fun LumaApp(
                                         audioTitle = audioTitle,
                                         localAudioPath = localAudioPath,
                                         caption = caption,
+                                        filterTag = filterTag,
+                                        brightness = brightness,
+                                        contrast = contrast,
+                                        warmth = warmth,
                                         backgroundColorKey = backgroundColorKey,
                                         textOverlay = textOverlay,
                                         textOverlayStyle = textOverlayStyle,

@@ -19,6 +19,15 @@ ALTER TABLE public.posts DROP CONSTRAINT IF EXISTS posts_video_duration_ms_check
 ALTER TABLE public.posts ADD CONSTRAINT posts_video_duration_ms_check
   CHECK (video_duration_ms BETWEEN 0 AND 4800000);
 
+ALTER TABLE public.posts DROP CONSTRAINT IF EXISTS posts_filter_tag_check;
+ALTER TABLE public.posts ADD CONSTRAINT posts_filter_tag_check
+  CHECK (
+    filter_tag IN (
+      'NONE', 'BLUE', 'MAROON', 'MONO', 'WARM', 'VINTAGE', 'VIVID', 'NOIR', 'CINEMA', 'PASTEL',
+      'TEAL_ORANGE', 'SUNSET', 'CYBER', 'EMERALD', 'ROSE', 'MATTE_FILM', 'DREAMY', 'VHS'
+    )
+  );
+
 ALTER TABLE public.stories DROP CONSTRAINT IF EXISTS stories_video_duration_ms_check;
 ALTER TABLE public.stories ADD CONSTRAINT stories_video_duration_ms_check
   CHECK (video_duration_ms BETWEEN 0 AND 4800000);

@@ -13,7 +13,46 @@
     { id: "GOLD_EMERALD", name: "Gold + Emerald Green", sub: "Warm Gold & Deep Emerald", grad: "linear-gradient(135deg,#fbbf24,#d97706,#059669)" }
   ];
 
-  const Filters = ["NONE", "BLUE", "MAROON", "MONO", "WARM", "VINTAGE", "VIVID", "NOIR", "CINEMA", "PASTEL"];
+  const Filters = [
+    "NONE", "BLUE", "MAROON", "MONO", "WARM", "VINTAGE", "VIVID", "NOIR", "CINEMA", "PASTEL",
+    "TEAL_ORANGE", "SUNSET", "CYBER", "EMERALD", "ROSE", "MATTE_FILM", "DREAMY", "VHS"
+  ];
+
+  const FilterLabels = {
+    NONE: "Original",
+    BLUE: "Silk Blue",
+    MAROON: "Maroon",
+    MONO: "Mono",
+    WARM: "Golden",
+    VINTAGE: "Vintage",
+    VIVID: "Vivid",
+    NOIR: "Noir",
+    CINEMA: "Cinema",
+    PASTEL: "Pastel",
+    TEAL_ORANGE: "Teal & Orange",
+    SUNSET: "Sunset Glow",
+    CYBER: "Cyber Neon",
+    EMERALD: "Emerald Film",
+    ROSE: "Rose Quartz",
+    MATTE_FILM: "Matte Film",
+    DREAMY: "Dreamy",
+    VHS: "Retro VHS"
+  };
+
+  function encodeStoryImageKey(baseKey, filterTag) {
+    const cleanBase = String(baseKey || "img_post_coastal").split("|flt:")[0].trim() || "img_post_coastal";
+    const cleanFilter = String(filterTag || "NONE").trim().toUpperCase().replace(/\|/g, "");
+    if (!cleanFilter || cleanFilter === "NONE") return cleanBase.slice(0, 64);
+    return `${cleanBase}|flt:${cleanFilter}`.slice(0, 64);
+  }
+
+  function decodeStoryFilterTag(rawImageKey) {
+    const raw = String(rawImageKey || "");
+    const idx = raw.indexOf("|flt:");
+    if (idx < 0) return "NONE";
+    const tag = raw.slice(idx + 5).split("|")[0].trim().toUpperCase();
+    return Filters.includes(tag) ? tag : "NONE";
+  }
 
   const state = {
     session: sb.getSession(),
@@ -721,7 +760,7 @@
           user_id: uid,
           username: me.username || "momi.user",
           avatar_key: me.avatar_key || "avatar_aria",
-          image_key: "img_post_coastal",
+          image_key: encodeStoryImageKey("img_post_coastal", d.filter),
           image_url: imageUrl,
           media_type: d.mediaType,
           video_url: videoUrl,
@@ -907,6 +946,8 @@
       ? "ratio-video"
       : post.aspect_ratio === "16:9" ? "ratio-16-9" : post.aspect_ratio === "4:5" ? "ratio-4-5" : "ratio-1-1";
     const filterClass = `filter-${Filters.includes(post.filter_tag) ? post.filter_tag : "NONE"}`;
+    const isPrebakedVideo = Boolean(post.video_url && String(post.video_url).includes("_flt."));
+    const videoFilterClass = isPrebakedVideo ? "filter-NONE" : filterClass;
 
     const postComments = state.comments.filter((c) => c.post_id === post.id);
     const expanded = state.expandedComments.has(post.id);
@@ -945,7 +986,7 @@
 
         ${(post.video_url && safeUrl(post.video_url)) ? `
           <div class="post-media-wrap ${ratioClass}">
-            <video src="${esc(safeUrl(post.video_url))}" class="${filterClass}" playsinline loop muted data-autoplay-card="1" controlslist="nodownload" preload="metadata"></video>
+            <video src="${esc(safeUrl(post.video_url))}" class="${videoFilterClass}" playsinline loop muted data-autoplay-card="1" controlslist="nodownload" preload="metadata"></video>
             <button type="button" class="mute-toggle-btn" data-action="toggle-feed-mute" aria-label="Toggle sound">
               ${state.feedMuted ? Icons.mute : Icons.sound}
             </button>
@@ -1295,10 +1336,12 @@
           ` : ""}
 
           <div>
-            <div style="font-size:12px;font-weight:700;color:var(--on-surface-variant);margin-bottom:6px;">Filter</div>
+            <div style="font-size:12px;font-weight:700;color:var(--on-surface-variant);margin-bottom:6px;">
+              ${d.mediaType === "VIDEO" ? "Video Filter" : "Filter"} · ${esc(FilterLabels[d.filter] || d.filter)}
+            </div>
             <div class="chips-row" style="padding:0;">
               ${Filters.map((f) => `
-                <button type="button" class="chip-btn ${d.filter === f ? "active" : ""}" data-action="set-create-filter" data-filter="${f}">${f}</button>
+                <button type="button" class="chip-btn ${d.filter === f ? "active" : ""}" data-action="set-create-filter" data-filter="${f}">${esc(FilterLabels[f] || f)}</button>
               `).join("")}
             </div>
           </div>
@@ -1682,11 +1725,18 @@
               </div>
             </div>
             <div class="story-viewer-media">
-              ${st.video_url && safeUrl(st.video_url)
-                ? `<video src="${esc(safeUrl(st.video_url))}" autoplay playsinline controls></video>`
-                : st.image_url && safeUrl(st.image_url)
-                  ? `<img src="${esc(safeUrl(st.image_url))}" alt="Story" />`
-                  : `<div style="padding:24px;text-align:center;font-size:20px;font-weight:700;">${esc(st.caption || "Story")}</div>`}
+              ${(() => {
+                const storyFilterTag = decodeStoryFilterTag(st.image_key);
+                const storyIsPrebaked = Boolean(st.video_url && String(st.video_url).includes("_flt."));
+                const storyMediaClass = `filter-${storyIsPrebaked ? "NONE" : storyFilterTag}`;
+                if (st.video_url && safeUrl(st.video_url)) {
+                  return `<video src="${esc(safeUrl(st.video_url))}" class="${storyMediaClass}" autoplay playsinline controls></video>`;
+                }
+                if (st.image_url && safeUrl(st.image_url)) {
+                  return `<img src="${esc(safeUrl(st.image_url))}" class="${storyMediaClass}" alt="Story" />`;
+                }
+                return `<div style="padding:24px;text-align:center;font-size:20px;font-weight:700;">${esc(st.caption || "Story")}</div>`;
+              })()}
               ${st.caption && (st.image_url || st.video_url) ? `<div class="story-viewer-caption">${esc(st.caption)}</div>` : ""}
             </div>
           </div>

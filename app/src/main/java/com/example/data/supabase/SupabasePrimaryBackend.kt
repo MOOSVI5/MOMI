@@ -45,6 +45,7 @@ data class UploadedMediaUrls(
     val audioUrl: String? = null,
     val audioDataFallback: String? = null,
     val normalizedDurationMs: Long? = null,
+    val videoFilterBaked: Boolean = false,
     val failureReason: String? = null
 )
 
@@ -77,6 +78,9 @@ class SupabasePrimaryBackend(
         localVideoPath: String?,
         localAudioPath: String?,
         filterTag: String = "NONE",
+        brightness: Float = 0f,
+        contrast: Float = 1f,
+        warmth: Float = 0f,
         ownerUid: String = MomiSupabaseClient.activeSession?.userId.orEmpty(),
         onProgressStatus: ((String) -> Unit)? = null
     ): UploadedMediaUrls {
@@ -125,12 +129,16 @@ class SupabasePrimaryBackend(
         var videoFallback: String? = null
         var videoChunksFallback: List<String> = emptyList()
         var normalizedDurationMs: Long? = null
+        var videoFilterBaked = false
         if (mediaType == "VIDEO" && !localVideoPath.isNullOrBlank()) {
             onProgressStatus?.invoke("Normalizing video...")
             val normalized = MediaAssets.normalizeVideoForUpload(
                 context = context.applicationContext,
                 localVideoPath = localVideoPath,
-                filterTag = filterTag
+                filterTag = filterTag,
+                brightness = brightness,
+                contrast = contrast,
+                warmth = warmth
             ) { progress ->
                 val pct = (progress * 100f).toInt().coerceIn(0, 100)
                 onProgressStatus?.invoke(
@@ -138,6 +146,7 @@ class SupabasePrimaryBackend(
                 )
             }
             normalizedDurationMs = normalized.durationMs.takeIf { it > 0L }
+            videoFilterBaked = normalized.hasBakedFilter
             try {
                 val videoFile = File(normalized.uploadFilePath)
                 var storageErr: String? = null
@@ -152,11 +161,12 @@ class SupabasePrimaryBackend(
                     "mov" -> "video/quicktime"
                     else -> "video/mp4"
                 }
+                val fileSuffix = if (normalized.hasBakedFilter) "_flt" else ""
                 if (videoSizeBytes > 0L) {
                     onProgressStatus?.invoke("Uploading video...")
                     val uploadRes = client.uploadStorageFile(
                         bucket = "momi-videos",
-                        objectPath = "${uidPrefix}videos/$mediaId.$ext",
+                        objectPath = "${uidPrefix}videos/${mediaId}${fileSuffix}.$ext",
                         file = videoFile,
                         contentType = contentType
                     )
@@ -171,6 +181,9 @@ class SupabasePrimaryBackend(
                             context = context.applicationContext,
                             localVideoPath = localVideoPath,
                             filterTag = filterTag,
+                            brightness = brightness,
+                            contrast = contrast,
+                            warmth = warmth,
                             maxTargetBytes = MediaAssets.SAFE_RETRY_UPLOAD_BYTES
                         ) { progress ->
                             val pct = (progress * 100f).toInt().coerceIn(0, 100)
@@ -181,10 +194,12 @@ class SupabasePrimaryBackend(
                         try {
                             val fittedFile = File(fitted.uploadFilePath)
                             if (fittedFile.exists() && fittedFile.length() in 1L until videoSizeBytes) {
+                                val retrySuffix = if (fitted.hasBakedFilter) "_flt" else ""
+                                videoFilterBaked = fitted.hasBakedFilter
                                 onProgressStatus?.invoke("Uploading optimized video...")
                                 val retryRes = client.uploadStorageFile(
                                     bucket = "momi-videos",
-                                    objectPath = "${uidPrefix}videos/$mediaId.mp4",
+                                    objectPath = "${uidPrefix}videos/${mediaId}${retrySuffix}.mp4",
                                     file = fittedFile,
                                     contentType = "video/mp4"
                                 )
@@ -238,7 +253,8 @@ class SupabasePrimaryBackend(
             videoChunksFallback = videoChunksFallback,
             audioUrl = audioUrl,
             audioDataFallback = audioFallback,
-            normalizedDurationMs = normalizedDurationMs
+            normalizedDurationMs = normalizedDurationMs,
+            videoFilterBaked = videoFilterBaked
         )
     }
 
@@ -252,7 +268,16 @@ class SupabasePrimaryBackend(
 
     suspend fun createPost(profile: UserProfile, post: Post): Result<Unit> {
         client.ensureProfileExists(profile.userId, profile.username, profile.displayName, profile.avatarKey, profile.avatarUrl, profile.email, profile.phone)
-        return client.upsertRows("posts", listOf(MomiSupabaseSchema.toPostRow(post)), onConflict = "id").map { Unit }
+        val res = client.upsertRows("posts", listOf(MomiSupabaseSchema.toPostRow(post)), onConflict = "id").map { Unit }
+        val errMsg = res.exceptionOrNull()?.message.orEmpty()
+        if (res.isFailure && post.filterTag != "NONE" && errMsg.contains("posts_filter_tag_check", ignoreCase = true)) {
+            return client.upsertRows(
+                "posts",
+                listOf(MomiSupabaseSchema.toPostRow(post.copy(filterTag = "NONE"))),
+                onConflict = "id"
+            ).map { Unit }
+        }
+        return res
     }
 
     suspend fun deletePost(postId: String): Result<Unit> =

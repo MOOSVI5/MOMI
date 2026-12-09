@@ -36,18 +36,39 @@ class MomiFeaturesTest {
     }
 
     @Test
-    fun filterOptions_and_editMatrices_work_across_all_10_filters() {
-        assertEquals(10, MediaAssets.postFilterOptions.size)
+    fun filterOptions_and_videoEffects_work_across_all_18_filters() {
+        assertEquals(18, MediaAssets.postFilterOptions.size)
+        assertEquals(8, MediaAssets.postFilterOptions.count { it.isVideoSignature })
         assertNull(MediaAssets.colorFilterForTag("NONE"))
         assertNull(MediaAssets.colorFilterForEdit("NONE", brightness = 0f, contrast = 1f, warmth = 0f))
+        assertTrue(MediaAssets.videoEffectsForFilter("NONE", brightness = 0f, contrast = 1f, warmth = 0f).isEmpty())
 
         MediaAssets.postFilterOptions
             .filter { it.tag != "NONE" }
             .forEach { option ->
                 assertNotNull("Expected ColorFilter for ${option.tag}", MediaAssets.colorFilterForTag(option.tag))
+                assertTrue(
+                    "Expected Media3 Effect for ${option.tag}",
+                    MediaAssets.videoEffectsForFilter(option.tag).isNotEmpty()
+                )
             }
 
         assertNotNull(MediaAssets.colorFilterForEdit("NONE", brightness = 0.15f, contrast = 1.15f, warmth = -0.2f))
+        assertTrue(MediaAssets.videoEffectsForFilter("NONE", brightness = 0.15f, contrast = 1.15f, warmth = -0.2f).isNotEmpty())
+        assertTrue(MediaAssets.videoEffectsForFilter("TEAL_ORANGE").size == 2)
+        assertTrue(MediaAssets.videoEffectsForFilter("VHS").size == 2)
+
+        val colMajor = com.example.util.MomiVideoEffects.toColumnMajor4x4(
+            floatArrayOf(
+                1f, 0f, 0f, 0f, 25.5f,
+                0f, 1f, 0f, 0f, 0f,
+                0f, 0f, 1f, 0f, -25.5f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        assertEquals(0.1f, colMajor[12], 0.001f)
+        assertEquals(-0.1f, colMajor[14], 0.001f)
+        assertEquals(1f, colMajor[15], 0.001f)
     }
 
     @Test

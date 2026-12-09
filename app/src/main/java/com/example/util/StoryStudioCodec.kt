@@ -100,25 +100,54 @@ data class DecodedStoryOverlay(
 
 object StoryOverlayCodec {
     const val BG_KEY_PREFIX = "bg:"
+    const val FILTER_KEY_SEGMENT = "|flt:"
     const val DEFAULT_STORY_TTL_MS = 86_400_000L
     private const val OVERLAY_PREFIX = "[[ov:"
     private const val OVERLAY_SUFFIX = "]]"
     private const val MAX_IMAGE_KEY_LEN = 64
     private const val MAX_CAPTION_LEN = 300
 
-    fun encodeImageKey(imageKey: String, backgroundColorKey: String): String {
+    fun encodeImageKey(
+        imageKey: String,
+        backgroundColorKey: String,
+        filterTag: String = "NONE"
+    ): String {
+        val cleanKey = decodeBaseImageKey(imageKey).ifBlank { "img_post_coastal" }
         val bg = backgroundColorKey.trim().lowercase()
-        return if (bg.isNotBlank()) {
-            "$BG_KEY_PREFIX$bg".take(MAX_IMAGE_KEY_LEN)
+        val base = if (bg.isNotBlank()) "$BG_KEY_PREFIX$bg" else cleanKey
+        val cleanFilter = filterTag.trim().uppercase().replace("|", "")
+        return if (cleanFilter.isNotBlank() && cleanFilter != "NONE") {
+            "$base$FILTER_KEY_SEGMENT$cleanFilter".take(MAX_IMAGE_KEY_LEN)
         } else {
-            imageKey.trim().ifBlank { "img_post_coastal" }.take(MAX_IMAGE_KEY_LEN)
+            base.take(MAX_IMAGE_KEY_LEN)
+        }
+    }
+
+    fun decodeBaseImageKey(rawImageKey: String?): String {
+        val raw = rawImageKey?.trim().orEmpty()
+        val withoutFilter = raw.substringBefore(FILTER_KEY_SEGMENT).trim()
+        return if (withoutFilter.startsWith(BG_KEY_PREFIX)) {
+            "img_post_coastal"
+        } else {
+            withoutFilter.ifBlank { "img_post_coastal" }.take(MAX_IMAGE_KEY_LEN)
         }
     }
 
     fun decodeBackgroundColorKey(rawImageKey: String?): String {
-        val raw = rawImageKey?.trim().orEmpty()
+        val raw = rawImageKey?.trim().orEmpty().substringBefore(FILTER_KEY_SEGMENT).trim()
         if (!raw.startsWith(BG_KEY_PREFIX)) return ""
         return raw.removePrefix(BG_KEY_PREFIX).trim().lowercase().take(40)
+    }
+
+    fun decodeFilterTag(rawImageKey: String?): String {
+        val raw = rawImageKey?.trim().orEmpty()
+        val idx = raw.indexOf(FILTER_KEY_SEGMENT)
+        if (idx < 0) return "NONE"
+        val tag = raw.substring(idx + FILTER_KEY_SEGMENT.length)
+            .substringBefore("|")
+            .trim()
+            .uppercase()
+        return tag.ifBlank { "NONE" }
     }
 
     fun encodeCaptionWithOverlay(

@@ -377,7 +377,7 @@ object MomiSupabaseSchema {
         "user_id" to story.userId,
         "username" to story.username.ifBlank { "momi.creator" }.take(50),
         "avatar_key" to story.avatarKey.ifBlank { "avatar_aria" }.take(64),
-        "image_key" to StoryOverlayCodec.encodeImageKey(story.imageKey, story.backgroundColorKey),
+        "image_key" to StoryOverlayCodec.encodeImageKey(story.imageKey, story.backgroundColorKey, story.filterTag),
         "image_url" to story.imageUrl,
         "image_data" to story.imageData,
         "media_type" to story.mediaType.ifBlank { "IMAGE" },
@@ -3034,14 +3034,16 @@ class MomiSupabaseClient(
         val createdAt = parseIsoTimestamp(o.optString("created_at"))
         if (createdAt != null && createdAt.toDate().time < cutoffMs) return null
         val rawImageKey = o.optString("image_key", "img_post_coastal")
+        val decodedImageKey = StoryOverlayCodec.decodeBaseImageKey(rawImageKey)
         val bgColorKey = StoryOverlayCodec.decodeBackgroundColorKey(rawImageKey)
+        val decodedFilterTag = StoryOverlayCodec.decodeFilterTag(rawImageKey)
         val decodedOverlay = StoryOverlayCodec.decodeCaptionWithOverlay(o.optString("caption"))
         return Story(
             id = id,
             userId = o.optString("user_id"),
             username = o.optString("username", "momi.creator"),
             avatarKey = o.optString("avatar_key", "avatar_aria"),
-            imageKey = rawImageKey,
+            imageKey = decodedImageKey,
             imageUrl = o.optCleanString("image_url"),
             imageData = o.optCleanString("image_data"),
             mediaType = o.optString("media_type", "IMAGE"),
@@ -3052,6 +3054,7 @@ class MomiSupabaseClient(
             audioUrl = o.optCleanString("audio_url"),
             audioData = o.optCleanString("audio_data"),
             caption = decodedOverlay.caption,
+            filterTag = decodedFilterTag,
             backgroundColorKey = bgColorKey,
             textOverlay = decodedOverlay.textOverlay,
             textOverlayStyle = decodedOverlay.styleCode,

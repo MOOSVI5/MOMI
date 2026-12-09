@@ -166,6 +166,8 @@ fun StoryViewerScreen(
         val effectiveBgKey = currentStory.backgroundColorKey.ifBlank {
             StoryOverlayCodec.decodeBackgroundColorKey(currentStory.imageKey)
         }
+        val effectiveFilterTag = currentStory.filterTag.takeIf { it.isNotBlank() && it != "NONE" }
+            ?: StoryOverlayCodec.decodeFilterTag(currentStory.imageKey)
         val showColorCanvas = effectiveBgKey.isNotBlank() &&
             !currentStory.isVideoStory &&
             currentStory.localImagePath.isNullOrBlank() &&
@@ -185,7 +187,7 @@ fun StoryViewerScreen(
                 fallbackLocalImagePath = currentStory.localImagePath,
                 fallbackImageData = currentStory.imageData,
                 fallbackImageUrl = currentStory.imageUrl,
-                filterTag = "NONE",
+                filterTag = effectiveFilterTag,
                 isPlaying = !isPaused,
                 localAudioPath = currentStory.localAudioPath,
                 audioData = currentStory.audioData,
@@ -205,17 +207,18 @@ fun StoryViewerScreen(
             if (showColorCanvas) {
                 StoryColorBackground(
                     backgroundColorKey = effectiveBgKey,
+                    filterTag = effectiveFilterTag,
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("story_viewer_color_canvas")
                 )
             } else {
                 PostMediaImage(
-                    imageKey = currentStory.imageKey,
+                    imageKey = StoryOverlayCodec.decodeBaseImageKey(currentStory.imageKey),
                     localImagePath = currentStory.localImagePath,
                     imageData = currentStory.imageData,
                     imageUrl = currentStory.imageUrl,
-                    filterTag = "NONE",
+                    filterTag = effectiveFilterTag,
                     contentDescription = "Story by ${currentStory.username}",
                     modifier = Modifier.fillMaxSize()
                 )

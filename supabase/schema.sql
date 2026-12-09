@@ -114,7 +114,10 @@ CREATE TABLE IF NOT EXISTS public.posts (
   video_data text,
   video_duration_ms bigint NOT NULL DEFAULT 0 CHECK (video_duration_ms BETWEEN 0 AND 4800000),
   filter_tag text NOT NULL DEFAULT 'NONE' CHECK (
-    filter_tag IN ('NONE', 'BLUE', 'MAROON', 'MONO', 'WARM', 'VINTAGE', 'VIVID', 'NOIR', 'CINEMA', 'PASTEL')
+    filter_tag IN (
+      'NONE', 'BLUE', 'MAROON', 'MONO', 'WARM', 'VINTAGE', 'VIVID', 'NOIR', 'CINEMA', 'PASTEL',
+      'TEAL_ORANGE', 'SUNSET', 'CYBER', 'EMERALD', 'ROSE', 'MATTE_FILM', 'DREAMY', 'VHS'
+    )
   ),
   aspect_ratio text NOT NULL DEFAULT '1:1' CHECK (aspect_ratio IN ('1:1', '4:5', '16:9')),
   tagged_usernames text[] NOT NULL DEFAULT ARRAY[]::text[],

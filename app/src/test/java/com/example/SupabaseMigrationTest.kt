@@ -416,6 +416,26 @@ class SupabaseMigrationTest {
         assertEquals("", legacyDecoded.textOverlay)
         assertEquals("Plain legacy caption", legacyDecoded.caption)
 
+        val bgFilteredKey = com.example.util.StoryOverlayCodec.encodeImageKey(
+            imageKey = "img_post_coastal",
+            backgroundColorKey = "maroon",
+            filterTag = "TEAL_ORANGE"
+        )
+        assertEquals("bg:maroon|flt:TEAL_ORANGE", bgFilteredKey)
+        assertTrue(bgFilteredKey.length <= 64)
+        assertEquals("maroon", com.example.util.StoryOverlayCodec.decodeBackgroundColorKey(bgFilteredKey))
+        assertEquals("TEAL_ORANGE", com.example.util.StoryOverlayCodec.decodeFilterTag(bgFilteredKey))
+        assertEquals("img_post_coastal", com.example.util.StoryOverlayCodec.decodeBaseImageKey(bgFilteredKey))
+
+        val photoFilteredKey = com.example.util.StoryOverlayCodec.encodeImageKey(
+            imageKey = "img_post_neon_street",
+            backgroundColorKey = "",
+            filterTag = "VHS"
+        )
+        assertEquals("img_post_neon_street|flt:VHS", photoFilteredKey)
+        assertEquals("img_post_neon_street", com.example.util.StoryOverlayCodec.decodeBaseImageKey(photoFilteredKey))
+        assertEquals("VHS", com.example.util.StoryOverlayCodec.decodeFilterTag(photoFilteredKey))
+
         val story = Story(
             id = "story_bg_1",
             userId = "uid_1",
@@ -423,13 +443,15 @@ class SupabaseMigrationTest {
             imageKey = "img_post_coastal",
             mediaType = "IMAGE",
             caption = "Golden mood",
+            filterTag = "CYBER",
             backgroundColorKey = "violet",
             textOverlay = "Hello 24h story!",
             textOverlayStyle = "L",
             textOverlayPositionY = 0.76f
         )
         val row = MomiSupabaseSchema.toStoryRow(story)
-        assertEquals("bg:violet", row["image_key"])
+        assertEquals("bg:violet|flt:CYBER", row["image_key"])
+        assertEquals("CYBER", com.example.util.StoryOverlayCodec.decodeFilterTag(row["image_key"] as String))
         assertEquals("IMAGE", row["media_type"])
         val rowCaption = row["caption"] as String
         assertTrue(rowCaption.length <= 300)
@@ -1068,5 +1090,68 @@ class SupabaseMigrationTest {
         assertTrue(retryPlan.targetShortEdgePx <= 720)
         assertTrue(retryPlan.targetBitrateBps < com.example.util.MediaAssets.NORMALIZED_DEFAULT_VIDEO_BITRATE)
     }
+
+    @Test
+    fun customVideoAndStoryFiltersProduceEffectsAndSchemas() {
+        assertEquals(18, com.example.util.MediaAssets.postFilterOptions.size)
+        assertEquals(8, com.example.util.MediaAssets.postFilterOptions.count { it.isVideoSignature })
+        assertNull(com.example.util.MediaAssets.colorFilterForTag("NONE"))
+        assertNull(com.example.util.MediaAssets.colorFilterForEdit("NONE", brightness = 0f, contrast = 1f, warmth = 0f))
+        assertTrue(com.example.util.MediaAssets.videoEffectsForFilter("NONE", brightness = 0f, contrast = 1f, warmth = 0f).isEmpty())
+
+        val signatureTags = listOf("TEAL_ORANGE", "SUNSET", "CYBER", "EMERALD", "ROSE", "MATTE_FILM", "DREAMY", "VHS")
+        com.example.util.MediaAssets.postFilterOptions
+            .filter { it.tag != "NONE" }
+            .forEach { option ->
+                assertNotNull("Expected ColorFilter for ${option.tag}", com.example.util.MediaAssets.colorFilterForTag(option.tag))
+                val effects = com.example.util.MediaAssets.videoEffectsForFilter(option.tag)
+                assertTrue("Expected Media3 Effect for ${option.tag}", effects.isNotEmpty())
+                if (option.tag in signatureTags) {
+                    assertTrue("Expected signature flag for ${option.tag}", option.isVideoSignature)
+                }
+            }
+
+        assertEquals(2, com.example.util.MediaAssets.videoEffectsForFilter("TEAL_ORANGE").size)
+        assertEquals(2, com.example.util.MediaAssets.videoEffectsForFilter("VHS").size)
+        assertEquals(2, com.example.util.MediaAssets.videoEffectsForFilter("CYBER").size)
+        assertTrue(com.example.util.MediaAssets.videoEffectsForFilter("NONE", brightness = 0.12f, contrast = 1.15f, warmth = -0.15f).isNotEmpty())
+
+        val colMajor = com.example.util.MomiVideoEffects.toColumnMajor4x4(
+            floatArrayOf(
+                1f, 0f, 0f, 0f, 25.5f,
+                0f, 1f, 0f, 0f, 0f,
+                0f, 0f, 1f, 0f, -25.5f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        assertEquals(0.1f, colMajor[12], 0.001f)
+        assertEquals(-0.1f, colMajor[14], 0.001f)
+        assertEquals(1f, colMajor[15], 0.001f)
+
+        val schemaSql = listOf(
+            java.io.File("supabase/schema.sql"),
+            java.io.File("../supabase/schema.sql")
+        ).first { it.exists() }.readText()
+        val syncSql = listOf(
+            java.io.File("supabase/enable_sync.sql"),
+            java.io.File("../supabase/enable_sync.sql")
+        ).first { it.exists() }.readText()
+        val webJs = listOf(
+            java.io.File("docs/app.js"),
+            java.io.File("../docs/app.js")
+        ).first { it.exists() }.readText()
+        val webCss = listOf(
+            java.io.File("docs/styles.css"),
+            java.io.File("../docs/styles.css")
+        ).first { it.exists() }.readText()
+
+        signatureTags.forEach { tag ->
+            assertTrue("Missing $tag in supabase/schema.sql", schemaSql.contains("'$tag'"))
+            assertTrue("Missing $tag in supabase/enable_sync.sql", syncSql.contains("'$tag'"))
+            assertTrue("Missing $tag in docs/app.js", webJs.contains(tag))
+            assertTrue("Missing CSS .filter-$tag in docs/styles.css", webCss.contains(".filter-$tag"))
+        }
+    }
 }
+
 

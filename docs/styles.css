@@ -1056,7 +1056,7 @@ img, video {
   background: var(--surface);
 }
 
-/* Filters matching Post Filters */
+/* Filters matching Post & Video Filters */
 .filter-NONE { filter: none; }
 .filter-BLUE { filter: hue-rotate(190deg) saturate(1.15); }
 .filter-MAROON { filter: sepia(0.35) hue-rotate(-25deg) saturate(1.25); }
@@ -1067,6 +1067,14 @@ img, video {
 .filter-NOIR { filter: grayscale(1) contrast(1.35) brightness(0.94); }
 .filter-CINEMA { filter: contrast(1.15) saturate(0.92) sepia(0.14); }
 .filter-PASTEL { filter: brightness(1.08) saturate(0.85) contrast(0.92); }
+.filter-TEAL_ORANGE { filter: contrast(1.18) saturate(1.22) sepia(0.18) hue-rotate(-10deg); }
+.filter-SUNSET { filter: sepia(0.32) saturate(1.35) brightness(1.05) hue-rotate(-12deg); }
+.filter-CYBER { filter: contrast(1.24) saturate(1.45) hue-rotate(25deg); }
+.filter-EMERALD { filter: saturate(1.12) contrast(1.08) hue-rotate(110deg) sepia(0.12); }
+.filter-ROSE { filter: sepia(0.22) hue-rotate(-30deg) brightness(1.04) saturate(1.12); }
+.filter-MATTE_FILM { filter: contrast(0.88) brightness(1.06) sepia(0.22) saturate(0.9); }
+.filter-DREAMY { filter: brightness(1.08) contrast(0.92) saturate(1.14) blur(0.35px); }
+.filter-VHS { filter: sepia(0.28) contrast(1.12) saturate(1.18) brightness(0.98); }
 
 /* Explore & Search */
 .chips-row {

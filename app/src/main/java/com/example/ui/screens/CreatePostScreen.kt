@@ -159,6 +159,9 @@ fun CreatePostScreen(
         audioTitle: String,
         localAudioPath: String?,
         filterTag: String,
+        brightness: Float,
+        contrast: Float,
+        warmth: Float,
         aspectRatio: String,
         taggedUsernames: List<String>,
         hashtags: List<String>,
@@ -180,6 +183,10 @@ fun CreatePostScreen(
         audioTitle: String,
         localAudioPath: String?,
         caption: String,
+        filterTag: String,
+        brightness: Float,
+        contrast: Float,
+        warmth: Float,
         backgroundColorKey: String,
         textOverlay: String,
         textOverlayStyle: String,
@@ -457,21 +464,61 @@ fun CreatePostScreen(
                     isPublishing = true
                     if (isStoryMode) {
                         val usingColorCanvas = selectedStoryBgKey.isNotBlank()
-                        onPublishStory(
-                            selectedImageKey,
-                            if (usingColorCanvas) null else localImagePath,
-                            if (usingColorCanvas) "IMAGE" else mediaType,
-                            if (usingColorCanvas) null else localVideoPath,
-                            if (usingColorCanvas) 0L else videoDurationMs,
-                            selectedAudioTitle,
-                            localAudioPath,
-                            caption,
-                            selectedStoryBgKey,
-                            storyTextOverlay,
-                            storyOverlayStyle,
-                            storyOverlayPosY
-                        ) { _ ->
-                            isPublishing = false
+                        coroutineScope.launch {
+                            var bakedStoryImage = if (usingColorCanvas) null else localImagePath
+                            if (!usingColorCanvas && mediaType == "IMAGE") {
+                                val hasToneEdit = kotlin.math.abs(brightness) >= 0.01f ||
+                                    kotlin.math.abs(contrast - 1f) >= 0.01f ||
+                                    kotlin.math.abs(warmth) >= 0.01f
+                                if (hasToneEdit) {
+                                    bakedStoryImage = withContext(Dispatchers.IO) {
+                                        val sourceForEdit = localImagePath ?: run {
+                                            val bmp = BitmapFactory.decodeResource(
+                                                context.resources,
+                                                MediaAssets.drawableForKey(selectedImageKey)
+                                            )
+                                            if (bmp != null) {
+                                                val dir = File(context.cacheDir, "momi_edit_src").apply { mkdirs() }
+                                                val tmp = File(dir, "story_preset_${UUID.randomUUID()}.jpg")
+                                                tmp.outputStream().use { out ->
+                                                    bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                                                }
+                                                bmp.recycle()
+                                                tmp.absolutePath
+                                            } else null
+                                        }
+                                        MediaAssets.renderEditedImageToFile(
+                                            context = context,
+                                            sourcePath = sourceForEdit,
+                                            brightness = brightness,
+                                            contrast = contrast,
+                                            warmth = warmth,
+                                            rotationDegrees = 0,
+                                            targetAspectRatio = "ORIGINAL"
+                                        )
+                                    }
+                                }
+                            }
+                            onPublishStory(
+                                selectedImageKey,
+                                bakedStoryImage,
+                                if (usingColorCanvas) "IMAGE" else mediaType,
+                                if (usingColorCanvas) null else localVideoPath,
+                                if (usingColorCanvas) 0L else videoDurationMs,
+                                selectedAudioTitle,
+                                localAudioPath,
+                                caption,
+                                selectedFilter,
+                                brightness,
+                                contrast,
+                                warmth,
+                                selectedStoryBgKey,
+                                storyTextOverlay,
+                                storyOverlayStyle,
+                                storyOverlayPosY
+                            ) { _ ->
+                                isPublishing = false
+                            }
                         }
                     } else {
                         val finalCaption = buildString {
@@ -551,6 +598,9 @@ fun CreatePostScreen(
                                 selectedAudioTitle,
                                 localAudioPath,
                                 selectedFilter,
+                                brightness,
+                                contrast,
+                                warmth,
                                 selectedAspectRatio,
                                 mergedMentions,
                                 mergedHashtags,
@@ -730,6 +780,10 @@ fun CreatePostScreen(
                 if (showStoryColorCanvas) {
                     StoryColorBackground(
                         backgroundColorKey = selectedStoryBgKey,
+                        filterTag = selectedFilter,
+                        brightness = brightness,
+                        contrast = contrast,
+                        warmth = warmth,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("story_preview_color_canvas")
@@ -744,6 +798,9 @@ fun CreatePostScreen(
                         fallbackLocalImagePath = localImagePath,
                         fallbackImageData = null,
                         filterTag = selectedFilter,
+                        brightness = brightness,
+                        contrast = contrast,
+                        warmth = warmth,
                         isPlaying = true,
                         localAudioPath = localAudioPath,
                         audioTitle = selectedAudioTitle,
@@ -1692,83 +1749,142 @@ fun CreatePostScreen(
                 }
             }
 
-            if (!isStoryMode && mediaType == "IMAGE") {
-                Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-                // Photo Studio Toolbar: Aspect Ratio, Rotate, and Tone Adjustments
+            // Studio Filters & Color Grade (available across Video Creation, Story Editor, and Photos)
+            val activeFilterOption = remember(selectedFilter) {
+                MediaAssets.postFilterOptions.firstOrNull { it.tag == selectedFilter }
+            }
+            val filterSectionTitle = when {
+                mediaType == "VIDEO" && isStoryMode -> "Story Video Filters"
+                mediaType == "VIDEO" -> "Video Filters & Grade"
+                isStoryMode -> "Story Filters & Tone"
+                else -> "Filters & Photo Studio"
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.Tune,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Filters & Photo Studio",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    TextButton(
-                        onClick = { showAdjustSliders = !showAdjustSliders },
-                        modifier = Modifier.testTag("toggle_photo_adjust_button")
-                    ) {
-                        Text(
-                            text = if (showAdjustSliders) "Hide Adjust" else "Adjust Tone",
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(MediaAssets.postFilterOptions, key = { it.tag }) { option ->
-                        val active = selectedFilter == option.tag
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = filterSectionTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (mediaType == "VIDEO" && activeFilterOption?.isVideoSignature == true) {
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { selectedFilter = option.tag }
-                                .padding(2.dp)
-                                .testTag("filter_option_${option.tag}")
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
                         ) {
-                            PostMediaImage(
-                                imageKey = selectedImageKey,
-                                localImagePath = localImagePath,
-                                filterTag = option.tag,
-                                contentDescription = "${option.label} filter preview",
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .then(
-                                        if (active) Modifier.border(
-                                            2.5.dp,
-                                            MaterialTheme.colorScheme.primary,
-                                            RoundedCornerShape(12.dp)
-                                        ) else Modifier
-                                    )
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = option.label,
+                                text = "Studio GL",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
                     }
                 }
+                TextButton(
+                    onClick = { showAdjustSliders = !showAdjustSliders },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("toggle_photo_adjust_button")
+                ) {
+                    Text(
+                        text = if (showAdjustSliders) "Hide Adjust" else "Adjust Tone",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
 
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(MediaAssets.postFilterOptions, key = { it.tag }) { option ->
+                    val active = selectedFilter == option.tag
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { selectedFilter = option.tag }
+                            .padding(2.dp)
+                            .testTag("filter_option_${option.tag}")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .then(
+                                    if (active) Modifier.border(
+                                        2.5.dp,
+                                        MaterialTheme.colorScheme.primary,
+                                        RoundedCornerShape(14.dp)
+                                    ) else Modifier
+                                )
+                        ) {
+                            if (showStoryColorCanvas) {
+                                StoryColorBackground(
+                                    backgroundColorKey = selectedStoryBgKey,
+                                    filterTag = option.tag,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                PostMediaImage(
+                                    imageKey = selectedImageKey,
+                                    localImagePath = localImagePath ?: autoExtractedThumbnailPath,
+                                    filterTag = option.tag,
+                                    contentDescription = "${option.label} filter preview",
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            if (option.isVideoSignature) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.Black.copy(alpha = 0.68f))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = "FX",
+                                        color = Color.White,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (!isStoryMode && mediaType == "IMAGE") {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier
@@ -1832,86 +1948,88 @@ fun CreatePostScreen(
                         )
                     }
                 }
+            }
 
-                if (showAdjustSliders) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
+            if (showAdjustSliders) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Brightness", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = "${(brightness * 100).toInt()}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Slider(
-                                value = brightness,
-                                onValueChange = { brightness = it },
-                                valueRange = -0.25f..0.25f,
-                                modifier = Modifier.testTag("edit_brightness_slider")
+                            Text("Brightness", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "${(brightness * 100).toInt()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Contrast", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = "${(contrast * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Slider(
-                                value = contrast,
-                                onValueChange = { contrast = it },
-                                valueRange = 0.75f..1.35f,
-                                modifier = Modifier.testTag("edit_contrast_slider")
+                        }
+                        Slider(
+                            value = brightness,
+                            onValueChange = { brightness = it },
+                            valueRange = -0.25f..0.25f,
+                            modifier = Modifier.testTag("edit_brightness_slider")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Contrast", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "${(contrast * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Warmth", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = "${(warmth * 100).toInt()}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Slider(
-                                value = warmth,
-                                onValueChange = { warmth = it },
-                                valueRange = -0.30f..0.30f,
-                                modifier = Modifier.testTag("edit_warmth_slider")
+                        }
+                        Slider(
+                            value = contrast,
+                            onValueChange = { contrast = it },
+                            valueRange = 0.75f..1.35f,
+                            modifier = Modifier.testTag("edit_contrast_slider")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Warmth", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "${(warmth * 100).toInt()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
                             )
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton(
-                                    onClick = {
-                                        brightness = 0f
-                                        contrast = 1f
-                                        warmth = 0f
+                        }
+                        Slider(
+                            value = warmth,
+                            onValueChange = { warmth = it },
+                            valueRange = -0.30f..0.30f,
+                            modifier = Modifier.testTag("edit_warmth_slider")
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(
+                                onClick = {
+                                    brightness = 0f
+                                    contrast = 1f
+                                    warmth = 0f
+                                    if (!isStoryMode && mediaType == "IMAGE") {
                                         rotationDegrees = 0
                                         selectedAspectRatio = "1:1"
-                                        selectedFilter = "NONE"
                                     }
-                                ) {
-                                    Text("Reset Edits")
+                                    selectedFilter = "NONE"
                                 }
+                            ) {
+                                Text("Reset Edits")
                             }
                         }
                     }

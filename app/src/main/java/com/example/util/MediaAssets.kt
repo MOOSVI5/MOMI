@@ -26,7 +26,6 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
-import androidx.media3.effect.RgbFilter
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -88,6 +87,7 @@ data class NormalizedVideoResult(
     val uploadFilePath: String,
     val isTemporaryTranscodeFile: Boolean,
     val wasTranscoded: Boolean,
+    val hasBakedFilter: Boolean = false,
     val widthPx: Int = 0,
     val heightPx: Int = 0,
     val frameRateFps: Float = 0f,
@@ -190,7 +190,11 @@ object MediaAssets {
         }
     }
 
-    data class MomiFilterOption(val tag: String, val label: String)
+    data class MomiFilterOption(
+        val tag: String,
+        val label: String,
+        val isVideoSignature: Boolean = false
+    )
 
     val postFilterOptions: List<MomiFilterOption> = listOf(
         MomiFilterOption("NONE", "Original"),
@@ -202,7 +206,15 @@ object MediaAssets {
         MomiFilterOption("CINEMA", "Cinema"),
         MomiFilterOption("PASTEL", "Pastel"),
         MomiFilterOption("MONO", "Mono"),
-        MomiFilterOption("NOIR", "Noir")
+        MomiFilterOption("NOIR", "Noir"),
+        MomiFilterOption("TEAL_ORANGE", "Teal & Orange", isVideoSignature = true),
+        MomiFilterOption("SUNSET", "Sunset Glow", isVideoSignature = true),
+        MomiFilterOption("CYBER", "Cyber Neon", isVideoSignature = true),
+        MomiFilterOption("EMERALD", "Emerald Film", isVideoSignature = true),
+        MomiFilterOption("ROSE", "Rose Quartz", isVideoSignature = true),
+        MomiFilterOption("MATTE_FILM", "Matte Film", isVideoSignature = true),
+        MomiFilterOption("DREAMY", "Dreamy", isVideoSignature = true),
+        MomiFilterOption("VHS", "Retro VHS", isVideoSignature = true)
     )
 
     fun extractHashtags(caption: String, extraTags: List<String> = emptyList()): List<String> {
@@ -284,6 +296,54 @@ object MediaAssets {
             0.06f, 0.06f, 0.98f, 0f, 20f,
             0f, 0f, 0f, 1f, 0f
         )
+        "TEAL_ORANGE" -> floatArrayOf(
+            1.16f, -0.06f, -0.06f, 0f, 8f,
+            -0.02f, 1.03f, 0.04f, 0f, 4f,
+            -0.08f, 0.08f, 1.12f, 0f, 10f,
+            0f, 0f, 0f, 1f, 0f
+        )
+        "SUNSET" -> floatArrayOf(
+            1.18f, 0.06f, 0f, 0f, 14f,
+            0.02f, 0.98f, 0f, 0f, 4f,
+            0.04f, -0.04f, 0.92f, 0f, 6f,
+            0f, 0f, 0f, 1f, 0f
+        )
+        "CYBER" -> floatArrayOf(
+            1.12f, -0.10f, 0.14f, 0f, 2f,
+            -0.08f, 1.06f, 0.12f, 0f, 2f,
+            0.10f, 0.08f, 1.28f, 0f, 14f,
+            0f, 0f, 0f, 1f, 0f
+        )
+        "EMERALD" -> floatArrayOf(
+            0.86f, 0.02f, -0.02f, 0f, -4f,
+            0.04f, 1.12f, 0.02f, 0f, 6f,
+            0.02f, 0.06f, 0.96f, 0f, 2f,
+            0f, 0f, 0f, 1f, 0f
+        )
+        "ROSE" -> floatArrayOf(
+            1.12f, 0.06f, 0.04f, 0f, 12f,
+            0.02f, 0.94f, 0.04f, 0f, 6f,
+            0.04f, 0.02f, 1.06f, 0f, 12f,
+            0f, 0f, 0f, 1f, 0f
+        )
+        "MATTE_FILM" -> floatArrayOf(
+            0.90f, 0.04f, 0.02f, 0f, 18f,
+            0.02f, 0.91f, 0.02f, 0f, 16f,
+            0.02f, 0.04f, 0.86f, 0f, 18f,
+            0f, 0f, 0f, 1f, 0f
+        )
+        "DREAMY" -> floatArrayOf(
+            1.02f, 0.08f, 0.06f, 0f, 16f,
+            0.06f, 1.02f, 0.06f, 0f, 14f,
+            0.04f, 0.08f, 1.08f, 0f, 20f,
+            0f, 0f, 0f, 1f, 0f
+        )
+        "VHS" -> floatArrayOf(
+            1.04f, 0.08f, 0.02f, 0f, 8f,
+            0.02f, 0.98f, 0.06f, 0f, 6f,
+            0.04f, 0.04f, 0.90f, 0f, 10f,
+            0f, 0f, 0f, 1f, 0f
+        )
         else -> null
     }
 
@@ -343,9 +403,25 @@ object MediaAssets {
         return ColorFilter.colorMatrix(ColorMatrix(values))
     }
 
+    @OptIn(UnstableApi::class)
+    fun videoEffectsForFilter(
+        filterTag: String,
+        brightness: Float = 0f,
+        contrast: Float = 1f,
+        warmth: Float = 0f,
+        includeCreativeShader: Boolean = true
+    ): List<androidx.media3.common.Effect> = MomiVideoEffects.buildVideoEffects(
+        filterTag = filterTag,
+        brightness = brightness,
+        contrast = contrast,
+        warmth = warmth,
+        includeCreativeShader = includeCreativeShader
+    )
+
     /**
      * Bakes rotation, aspect crop (1:1, 4:5, 16:9), and tone sliders (brightness, contrast, warmth)
-     * into a new JPEG file under app internal storage while preserving [filterTag] as the non-destructive grade overlay.
+     * into a new JPEG file under app internal storage while preserving [filterTag] as the non-destructive grade overlay
+     * unless [bakeFilterTag] is explicitly provided.
      */
     fun renderEditedImageToFile(
         context: Context,
@@ -354,13 +430,16 @@ object MediaAssets {
         contrast: Float = 1f,
         warmth: Float = 0f,
         rotationDegrees: Int = 0,
-        targetAspectRatio: String = "1:1"
+        targetAspectRatio: String = "1:1",
+        bakeFilterTag: String = "NONE"
     ): String? {
         if (sourcePath.isNullOrBlank()) return null
         val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
+        val cleanBakeFilter = bakeFilterTag.trim().uppercase().ifBlank { "NONE" }
         val hasToneEdit = kotlin.math.abs(brightness) >= 0.01f ||
             kotlin.math.abs(contrast - 1f) >= 0.01f ||
-            kotlin.math.abs(warmth) >= 0.01f
+            kotlin.math.abs(warmth) >= 0.01f ||
+            cleanBakeFilter != "NONE"
         if (!hasToneEdit && normalizedRotation == 0 && targetAspectRatio == "1:1") {
             return sourcePath
         }
@@ -401,28 +480,30 @@ object MediaAssets {
                 bitmap = rotated
             }
 
-            // Center crop to desired aspect ratio
-            val desiredRatio = when (targetAspectRatio) {
-                "4:5" -> 4f / 5f
-                "16:9" -> 16f / 9f
-                else -> 1f
-            }
-            val currentRatio = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()
-            val (cropW, cropH) = if (currentRatio > desiredRatio) {
-                val h = bitmap.height
-                val w = (h * desiredRatio).toInt().coerceIn(1, bitmap.width)
-                w to h
-            } else {
-                val w = bitmap.width
-                val h = (w / desiredRatio).toInt().coerceIn(1, bitmap.height)
-                w to h
-            }
-            val cropX = ((bitmap.width - cropW) / 2).coerceAtLeast(0)
-            val cropY = ((bitmap.height - cropH) / 2).coerceAtLeast(0)
-            if (cropW < bitmap.width || cropH < bitmap.height) {
-                val cropped = Bitmap.createBitmap(bitmap, cropX, cropY, cropW, cropH)
-                if (cropped !== bitmap) bitmap.recycle()
-                bitmap = cropped
+            // Center crop to desired aspect ratio (skip when preserving original portrait/landscape ratio)
+            if (!targetAspectRatio.equals("ORIGINAL", ignoreCase = true)) {
+                val desiredRatio = when (targetAspectRatio) {
+                    "4:5" -> 4f / 5f
+                    "16:9" -> 16f / 9f
+                    else -> 1f
+                }
+                val currentRatio = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()
+                val (cropW, cropH) = if (currentRatio > desiredRatio) {
+                    val h = bitmap.height
+                    val w = (h * desiredRatio).toInt().coerceIn(1, bitmap.width)
+                    w to h
+                } else {
+                    val w = bitmap.width
+                    val h = (w / desiredRatio).toInt().coerceIn(1, bitmap.height)
+                    w to h
+                }
+                val cropX = ((bitmap.width - cropW) / 2).coerceAtLeast(0)
+                val cropY = ((bitmap.height - cropH) / 2).coerceAtLeast(0)
+                if (cropW < bitmap.width || cropH < bitmap.height) {
+                    val cropped = Bitmap.createBitmap(bitmap, cropX, cropY, cropW, cropH)
+                    if (cropped !== bitmap) bitmap.recycle()
+                    bitmap = cropped
+                }
             }
 
             if (hasToneEdit) {
@@ -431,7 +512,7 @@ object MediaAssets {
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     colorFilter = ColorMatrixColorFilter(
                         android.graphics.ColorMatrix(
-                            composeEditMatrixValues("NONE", brightness, contrast, warmth)
+                            composeEditMatrixValues(cleanBakeFilter, brightness, contrast, warmth)
                         )
                     )
                 }
@@ -797,9 +878,10 @@ object MediaAssets {
                 (meta.fileSizeBytes > budgetBytes && (resolvedDurationMs <= 0L || estimatedDefaultBytes > budgetBytes * 0.92))
             )
 
-        val targetBitrate = if (exceedsBudget && budgetBytes != null && resolvedDurationMs > 0L) {
+        val targetBitrate = if (exceedsBudget && resolvedDurationMs > 0L) {
+            val budget = budgetBytes!!
             val durationSec = (resolvedDurationMs / 1000.0).coerceAtLeast(1.0)
-            val budgetedTotalBps = ((budgetBytes.toDouble() * 8.0) / durationSec * 0.92).toLong()
+            val budgetedTotalBps = ((budget.toDouble() * 8.0) / durationSec * 0.92).toLong()
             (budgetedTotalBps - 128_000L).coerceIn(450_000L, baseBitrate.toLong()).toInt()
         } else {
             baseBitrate
@@ -1040,6 +1122,9 @@ object MediaAssets {
         context: Context,
         localVideoPath: String,
         filterTag: String = "NONE",
+        brightness: Float = 0f,
+        contrast: Float = 1f,
+        warmth: Float = 0f,
         maxTargetBytes: Long? = null,
         onProgress: ((Float) -> Unit)? = null
     ): NormalizedVideoResult {
@@ -1056,7 +1141,14 @@ object MediaAssets {
             extractVideoSourceMetadata(localVideoPath)
         }
         val plan = computeVideoNormalizationPlan(sourceMeta, maxTargetBytes = maxTargetBytes)
-        if (!plan.shouldTranscode && filterTag.equals("NONE", true)) {
+        val filterEffects = videoEffectsForFilter(
+            filterTag = filterTag,
+            brightness = brightness,
+            contrast = contrast,
+            warmth = warmth
+        )
+        val hasVisualFilter = filterEffects.isNotEmpty()
+        if (!plan.shouldTranscode && !hasVisualFilter) {
             Log.d(
                 TAG,
                 "Video already normalized (${sourceMeta.orientedWidthPx}x${sourceMeta.orientedHeightPx}, ${sourceMeta.frameRateFps}fps); skipping transcode."
@@ -1066,6 +1158,7 @@ object MediaAssets {
                 uploadFilePath = sourceFile.absolutePath,
                 isTemporaryTranscodeFile = false,
                 wasTranscoded = false,
+                hasBakedFilter = false,
                 widthPx = sourceMeta.orientedWidthPx,
                 heightPx = sourceMeta.orientedHeightPx,
                 frameRateFps = sourceMeta.frameRateFps,
@@ -1077,9 +1170,7 @@ object MediaAssets {
         val timeoutMs = ((sourceMeta.durationMs * 1.5).toLong()).coerceIn(60_000L, 1_200_000L)
 
         val videoEffects = buildList {
-            if (filterTag.equals("MONO", true) || filterTag.equals("NOIR", true) || filterTag.equals("GRAYSCALE", true)) {
-                add(RgbFilter.createGrayscaleFilter())
-            }
+            addAll(filterEffects)
             if (plan.needsFrameRateCap) {
                 add(FrameDropEffect.createDefaultFrameDropEffect(plan.targetFps))
             }
@@ -1190,6 +1281,7 @@ object MediaAssets {
                 uploadFilePath = normalizedFile.absolutePath,
                 isTemporaryTranscodeFile = true,
                 wasTranscoded = true,
+                hasBakedFilter = hasVisualFilter,
                 widthPx = outMeta.orientedWidthPx,
                 heightPx = outMeta.orientedHeightPx,
                 frameRateFps = outMeta.frameRateFps.takeIf { it > 0f } ?: plan.targetFps,

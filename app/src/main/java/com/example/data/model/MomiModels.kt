@@ -233,6 +233,7 @@ data class Story(
     val audioUrl: String? = null,
     val audioData: String? = null,
     val caption: String = "",
+    val filterTag: String = "NONE",
     val backgroundColorKey: String = "",
     val textOverlay: String = "",
     val textOverlayStyle: String = "D",
