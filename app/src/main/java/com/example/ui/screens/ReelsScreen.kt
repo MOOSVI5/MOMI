@@ -283,6 +283,7 @@ private fun ReelPageItem(
                 imageData = reel.imageData,
                 imageUrl = reel.imageUrl,
                 filterTag = reel.filterTag,
+                animateParticles = isActivePage,
                 contentDescription = "Clip by ${reel.authorUsername}",
                 modifier = Modifier
                     .fillMaxSize()

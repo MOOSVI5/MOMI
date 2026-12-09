@@ -1901,6 +1901,8 @@ fun ProfileScreen(
                                     imageData = post.imageData,
                                     imageUrl = post.imageUrl,
                                     filterTag = post.filterTag,
+                                    animateParticles = false,
+                                    particleDensityScale = 0.45f,
                                     contentDescription = "Post thumbnail",
                                     modifier = Modifier.fillMaxSize()
                                 )

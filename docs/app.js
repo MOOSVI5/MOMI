@@ -39,6 +39,34 @@
     VHS: "Retro VHS"
   };
 
+  const FilterParticleLabels = {
+    NONE: "",
+    BLUE: "Frost Drift",
+    MAROON: "Velvet Bokeh",
+    WARM: "Sun Motes",
+    VINTAGE: "35mm Dust",
+    VIVID: "Prism Glint",
+    CINEMA: "Anamorphic Dust",
+    PASTEL: "Petal Float",
+    MONO: "Silver Dust",
+    NOIR: "Noir Rain",
+    TEAL_ORANGE: "Anamorphic Dust",
+    SUNSET: "Golden Embers",
+    CYBER: "Cyber Sparks",
+    EMERALD: "Fireflies",
+    ROSE: "Petal Float",
+    MATTE_FILM: "35mm Dust",
+    DREAMY: "Starlight",
+    VHS: "VHS Glints"
+  };
+
+  function particleCanvasHtml(filterTag, isPrebakedVideo) {
+    if (isPrebakedVideo) return "";
+    const clean = Filters.includes(filterTag) ? filterTag : "NONE";
+    if (clean === "NONE") return "";
+    return `<canvas class="momi-particle-canvas" data-particle-filter="${esc(clean)}"></canvas>`;
+  }
+
   function encodeStoryImageKey(baseKey, filterTag) {
     const cleanBase = String(baseKey || "img_post_coastal").split("|flt:")[0].trim() || "img_post_coastal";
     const cleanFilter = String(filterTag || "NONE").trim().toUpperCase().replace(/\|/g, "");
@@ -987,6 +1015,7 @@
         ${(post.video_url && safeUrl(post.video_url)) ? `
           <div class="post-media-wrap ${ratioClass}">
             <video src="${esc(safeUrl(post.video_url))}" class="${videoFilterClass}" playsinline loop muted data-autoplay-card="1" controlslist="nodownload" preload="metadata"></video>
+            ${particleCanvasHtml(post.filter_tag, isPrebakedVideo)}
             <button type="button" class="mute-toggle-btn" data-action="toggle-feed-mute" aria-label="Toggle sound">
               ${state.feedMuted ? Icons.mute : Icons.sound}
             </button>
@@ -994,6 +1023,7 @@
         ` : frames.length > 0 ? `
           <div class="post-media-wrap ${ratioClass}">
             <img src="${esc(safeUrl(frames[idx]))}" class="${filterClass}" alt="Post by @${esc(post.author_username)}" loading="lazy" data-action="open-post-detail" data-id="${esc(post.id)}" style="cursor:pointer;" />
+            ${particleCanvasHtml(post.filter_tag, false)}
             ${frames.length > 1 ? `
               ${idx > 0 ? `<button type="button" class="carousel-btn prev" data-action="carousel-prev" data-id="${esc(post.id)}">&#8249;</button>` : ""}
               ${idx < frames.length - 1 ? `<button type="button" class="carousel-btn next" data-action="carousel-next" data-id="${esc(post.id)}">&#8250;</button>` : ""}
@@ -1307,6 +1337,7 @@
               ${d.mediaType === "VIDEO"
                 ? `<video src="${esc(d.previewUrl)}" class="${filterClass}" controls playsinline></video>`
                 : `<img src="${esc(d.previewUrl)}" class="${filterClass}" alt="Selected preview" />`}
+              ${particleCanvasHtml(d.filter, false)}
             </div>
             <!-- Summary placed cleanly BELOW the preview card (zero overlay badges on media) -->
             <div class="video-summary-strip ${d.sizeBytes > cfg.MAX_VIDEO_UPLOAD_BYTES && d.mediaType === "VIDEO" ? "error" : ""}">
@@ -1338,6 +1369,7 @@
           <div>
             <div style="font-size:12px;font-weight:700;color:var(--on-surface-variant);margin-bottom:6px;">
               ${d.mediaType === "VIDEO" ? "Video Filter" : "Filter"} · ${esc(FilterLabels[d.filter] || d.filter)}
+              ${FilterParticleLabels[d.filter] ? `<span class="particle-badge">&#10022; ${esc(FilterParticleLabels[d.filter])}</span>` : ""}
             </div>
             <div class="chips-row" style="padding:0;">
               ${Filters.map((f) => `
@@ -1389,9 +1421,12 @@
             ${clips.map((p) => {
               const liked = state.likedPostIds.has(p.id);
               const saved = state.bookmarkedPostIds.has(p.id);
+              const clipPrebaked = Boolean(p.video_url && String(p.video_url).includes("_flt."));
+              const clipFilterClass = `filter-${clipPrebaked ? "NONE" : (Filters.includes(p.filter_tag) ? p.filter_tag : "NONE")}`;
               return `
                 <div class="clip-card">
-                  <video src="${esc(safeUrl(p.video_url))}" playsinline loop muted data-autoplay-card="1" controls></video>
+                  <video src="${esc(safeUrl(p.video_url))}" class="${clipFilterClass}" playsinline loop muted data-autoplay-card="1" controls></video>
+                  ${particleCanvasHtml(p.filter_tag, clipPrebaked)}
                   <div class="clip-overlay">
                     <div style="min-width:0;flex:1;">
                       <div style="font-weight:700;cursor:pointer;" data-action="open-profile" data-uid="${esc(p.user_id)}" data-username="${esc(p.author_username)}">@${esc(p.author_username)}</div>
@@ -1730,12 +1765,12 @@
                 const storyIsPrebaked = Boolean(st.video_url && String(st.video_url).includes("_flt."));
                 const storyMediaClass = `filter-${storyIsPrebaked ? "NONE" : storyFilterTag}`;
                 if (st.video_url && safeUrl(st.video_url)) {
-                  return `<video src="${esc(safeUrl(st.video_url))}" class="${storyMediaClass}" autoplay playsinline controls></video>`;
+                  return `<video src="${esc(safeUrl(st.video_url))}" class="${storyMediaClass}" autoplay playsinline controls></video>${particleCanvasHtml(storyFilterTag, storyIsPrebaked)}`;
                 }
                 if (st.image_url && safeUrl(st.image_url)) {
-                  return `<img src="${esc(safeUrl(st.image_url))}" class="${storyMediaClass}" alt="Story" />`;
+                  return `<img src="${esc(safeUrl(st.image_url))}" class="${storyMediaClass}" alt="Story" />${particleCanvasHtml(storyFilterTag, false)}`;
                 }
-                return `<div style="padding:24px;text-align:center;font-size:20px;font-weight:700;">${esc(st.caption || "Story")}</div>`;
+                return `<div style="padding:24px;text-align:center;font-size:20px;font-weight:700;">${esc(st.caption || "Story")}</div>${particleCanvasHtml(storyFilterTag, false)}`;
               })()}
               ${st.caption && (st.image_url || st.video_url) ? `<div class="story-viewer-caption">${esc(st.caption)}</div>` : ""}
             </div>
@@ -2063,6 +2098,144 @@
 
     bindForms();
     setupAutoPlayVideos();
+    setupParticleOverlays();
+  }
+
+  let particleRafId = 0;
+  function buildParticleSeeds(filterTag) {
+    let s = 42;
+    for (let i = 0; i < filterTag.length; i++) {
+      s = (s * 31 + filterTag.charCodeAt(i)) & 0x7fffffff;
+    }
+    const nextRand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const count = 24;
+    const list = [];
+    for (let i = 0; i < count; i++) {
+      list.push({
+        x0: nextRand(),
+        y0: nextRand(),
+        r: 0.35 + nextRand() * 0.65,
+        vy: (filterTag === "NOIR") ? (0.45 + nextRand() * 0.4)
+          : (filterTag === "BLUE" || filterTag === "ROSE" || filterTag === "PASTEL") ? (0.07 + nextRand() * 0.09)
+          : -(0.04 + nextRand() * 0.08),
+        vx: (filterTag === "NOIR") ? -0.14 : (filterTag === "VHS" ? 0.22 : (nextRand() - 0.5) * 0.03),
+        swayAmp: 0.015 + nextRand() * 0.03,
+        swayFreq: 0.7 + nextRand() * 1.4,
+        phase: nextRand() * Math.PI * 2,
+        twinkle: 1.4 + nextRand() * 2.5,
+        ci: Math.floor(nextRand() * 3)
+      });
+    }
+    return list;
+  }
+
+  function particlePalette(filterTag, ci) {
+    switch (filterTag) {
+      case "SUNSET": return ["rgba(251,146,60,", "rgba(251,191,36,", "rgba(254,240,138,"][ci];
+      case "CYBER": return ["rgba(34,211,238,", "rgba(232,121,249,", "rgba(56,189,248,"][ci];
+      case "EMERALD": return ["rgba(74,222,128,", "rgba(163,230,53,", "rgba(52,211,153,"][ci];
+      case "ROSE":
+      case "PASTEL": return ["rgba(249,168,212,", "rgba(251,207,232,", "rgba(255,228,230,"][ci];
+      case "TEAL_ORANGE":
+      case "CINEMA": return ["rgba(34,211,238,", "rgba(251,146,60,", "rgba(253,230,138,"][ci];
+      case "BLUE": return ["rgba(224,242,254,", "rgba(186,230,253,", "rgba(255,255,255,"][ci];
+      case "MAROON": return ["rgba(251,113,133,", "rgba(253,230,138,", "rgba(253,164,175,"][ci];
+      case "WARM": return ["rgba(252,211,77,", "rgba(251,191,36,", "rgba(254,243,199,"][ci];
+      case "DREAMY": return ["rgba(254,249,195,", "rgba(224,231,255,", "rgba(252,231,243,"][ci];
+      case "VHS": return ["rgba(34,211,238,", "rgba(244,63,94,", "rgba(226,232,240,"][ci];
+      case "VINTAGE":
+      case "MATTE_FILM": return ["rgba(254,243,199,", "rgba(253,230,138,", "rgba(231,229,228,"][ci];
+      case "VIVID": return ["rgba(56,189,248,", "rgba(244,114,182,", "rgba(250,204,21,"][ci];
+      default: return ["rgba(243,244,246,", "rgba(209,213,219,", "rgba(255,255,255,"][ci];
+    }
+  }
+
+  function setupParticleOverlays() {
+    if (particleRafId) {
+      cancelAnimationFrame(particleRafId);
+      particleRafId = 0;
+    }
+    const canvases = Array.from(document.querySelectorAll("canvas[data-particle-filter]"));
+    if (canvases.length === 0) return;
+
+    const entries = canvases.map((cv) => {
+      const f = cv.getAttribute("data-particle-filter") || "NONE";
+      return { cv, ctx: cv.getContext("2d"), filter: f, seeds: buildParticleSeeds(f) };
+    }).filter((e) => e.ctx && e.filter !== "NONE");
+    if (entries.length === 0) return;
+
+    const wrap = (v) => ((v % 1) + 1) % 1;
+    const drawFrame = (nowMs) => {
+      const t = nowMs / 1000;
+      let anyAlive = false;
+      for (const item of entries) {
+        if (!item.cv.isConnected) continue;
+        anyAlive = true;
+        const rect = item.cv.getBoundingClientRect();
+        if (rect.width < 4 || rect.height < 4 || rect.bottom < -40 || rect.top > window.innerHeight + 40) continue;
+        const w = Math.round(rect.width);
+        const h = Math.round(rect.height);
+        if (item.cv.width !== w || item.cv.height !== h) {
+          item.cv.width = w;
+          item.cv.height = h;
+        }
+        const ctx = item.ctx;
+        ctx.clearRect(0, 0, w, h);
+        const minDim = Math.min(w, h);
+        const f = item.filter;
+        for (let i = 0; i < item.seeds.length; i++) {
+          const p = item.seeds[i];
+          const x = wrap(p.x0 + p.vx * t + Math.sin(t * p.swayFreq + p.phase) * p.swayAmp) * w;
+          const y = wrap(p.y0 + p.vy * t) * h;
+          const tw = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * p.twinkle + p.phase));
+          const col = particlePalette(f, p.ci);
+          const rad = Math.max(1.8, Math.min(18, minDim * (0.006 + 0.012 * p.r)));
+
+          if (f === "NOIR") {
+            ctx.strokeStyle = `${col}${(0.22 + 0.35 * tw).toFixed(2)})`;
+            ctx.lineWidth = 1.3;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x - rad * 0.6, y + rad * 2.5);
+            ctx.stroke();
+          } else if (f === "VHS") {
+            const snapY = wrap(p.y0 + ((Math.floor(t * 8) * 17 + i * 7) % 100) / 100) * h;
+            ctx.fillStyle = `${col}${(0.28 + 0.42 * tw).toFixed(2)})`;
+            ctx.fillRect(x - rad * 1.4, snapY, rad * 2.8, 2.2);
+          } else if (f === "DREAMY" || f === "VIVID") {
+            const a = (0.38 + 0.52 * tw).toFixed(2);
+            ctx.fillStyle = `${col}${a})`;
+            ctx.beginPath();
+            ctx.moveTo(x, y - rad * 1.3);
+            ctx.lineTo(x + rad * 0.32, y - rad * 0.32);
+            ctx.lineTo(x + rad * 1.3, y);
+            ctx.lineTo(x + rad * 0.32, y + rad * 0.32);
+            ctx.lineTo(x, y + rad * 1.3);
+            ctx.lineTo(x - rad * 0.32, y + rad * 0.32);
+            ctx.lineTo(x - rad * 1.3, y);
+            ctx.lineTo(x - rad * 0.32, y - rad * 0.32);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            const a = (0.35 + 0.48 * tw).toFixed(2);
+            const g = ctx.createRadialGradient(x, y, 0, x, y, rad * 1.9);
+            g.addColorStop(0, `${col}${a})`);
+            g.addColorStop(1, `${col}0)`);
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(x, y, rad * 1.9, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+      if (anyAlive) {
+        particleRafId = requestAnimationFrame(drawFrame);
+      }
+    };
+    particleRafId = requestAnimationFrame(drawFrame);
   }
 
   // ---------- Event Delegation & Form Binding ----------

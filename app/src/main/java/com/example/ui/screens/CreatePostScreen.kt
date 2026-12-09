@@ -1799,6 +1799,24 @@ fun CreatePostScreen(
                             )
                         }
                     }
+                    val activeParticlePreset = activeFilterOption?.particlePreset
+                        ?: com.example.util.MomiVideoEffects.FilterParticlePreset.NONE
+                    if (activeParticlePreset != com.example.util.MomiVideoEffects.FilterParticlePreset.NONE) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.secondaryContainer)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .testTag("active_particle_badge")
+                        ) {
+                            Text(
+                                text = "✦ ${activeParticlePreset.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
                 }
                 TextButton(
                     onClick = { showAdjustSliders = !showAdjustSliders },
@@ -1843,6 +1861,8 @@ fun CreatePostScreen(
                                 StoryColorBackground(
                                     backgroundColorKey = selectedStoryBgKey,
                                     filterTag = option.tag,
+                                    animateParticles = active,
+                                    particleDensityScale = 0.45f,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
@@ -1850,6 +1870,8 @@ fun CreatePostScreen(
                                     imageKey = selectedImageKey,
                                     localImagePath = localImagePath ?: autoExtractedThumbnailPath,
                                     filterTag = option.tag,
+                                    animateParticles = active,
+                                    particleDensityScale = 0.45f,
                                     contentDescription = "${option.label} filter preview",
                                     modifier = Modifier.fillMaxSize()
                                 )

@@ -193,29 +193,33 @@ object MediaAssets {
     data class MomiFilterOption(
         val tag: String,
         val label: String,
-        val isVideoSignature: Boolean = false
+        val isVideoSignature: Boolean = false,
+        val particlePreset: MomiVideoEffects.FilterParticlePreset = MomiVideoEffects.FilterParticlePreset.NONE
     )
 
     val postFilterOptions: List<MomiFilterOption> = listOf(
-        MomiFilterOption("NONE", "Original"),
-        MomiFilterOption("BLUE", "Silk Blue"),
-        MomiFilterOption("MAROON", "Maroon"),
-        MomiFilterOption("WARM", "Golden"),
-        MomiFilterOption("VINTAGE", "Vintage"),
-        MomiFilterOption("VIVID", "Vivid"),
-        MomiFilterOption("CINEMA", "Cinema"),
-        MomiFilterOption("PASTEL", "Pastel"),
-        MomiFilterOption("MONO", "Mono"),
-        MomiFilterOption("NOIR", "Noir"),
-        MomiFilterOption("TEAL_ORANGE", "Teal & Orange", isVideoSignature = true),
-        MomiFilterOption("SUNSET", "Sunset Glow", isVideoSignature = true),
-        MomiFilterOption("CYBER", "Cyber Neon", isVideoSignature = true),
-        MomiFilterOption("EMERALD", "Emerald Film", isVideoSignature = true),
-        MomiFilterOption("ROSE", "Rose Quartz", isVideoSignature = true),
-        MomiFilterOption("MATTE_FILM", "Matte Film", isVideoSignature = true),
-        MomiFilterOption("DREAMY", "Dreamy", isVideoSignature = true),
-        MomiFilterOption("VHS", "Retro VHS", isVideoSignature = true)
+        MomiFilterOption("NONE", "Original", particlePreset = MomiVideoEffects.FilterParticlePreset.NONE),
+        MomiFilterOption("BLUE", "Silk Blue", particlePreset = MomiVideoEffects.FilterParticlePreset.SNOW_DRIFT),
+        MomiFilterOption("MAROON", "Maroon", particlePreset = MomiVideoEffects.FilterParticlePreset.VELVET_BOKEH),
+        MomiFilterOption("WARM", "Golden", particlePreset = MomiVideoEffects.FilterParticlePreset.SUN_MOTES),
+        MomiFilterOption("VINTAGE", "Vintage", particlePreset = MomiVideoEffects.FilterParticlePreset.FILM_DUST),
+        MomiFilterOption("VIVID", "Vivid", particlePreset = MomiVideoEffects.FilterParticlePreset.CONFETTI_GLINT),
+        MomiFilterOption("CINEMA", "Cinema", particlePreset = MomiVideoEffects.FilterParticlePreset.CINE_DUST),
+        MomiFilterOption("PASTEL", "Pastel", particlePreset = MomiVideoEffects.FilterParticlePreset.ROSE_PETALS),
+        MomiFilterOption("MONO", "Mono", particlePreset = MomiVideoEffects.FilterParticlePreset.SILVER_DUST),
+        MomiFilterOption("NOIR", "Noir", particlePreset = MomiVideoEffects.FilterParticlePreset.NOIR_RAIN),
+        MomiFilterOption("TEAL_ORANGE", "Teal & Orange", isVideoSignature = true, particlePreset = MomiVideoEffects.FilterParticlePreset.CINE_DUST),
+        MomiFilterOption("SUNSET", "Sunset Glow", isVideoSignature = true, particlePreset = MomiVideoEffects.FilterParticlePreset.GOLDEN_EMBERS),
+        MomiFilterOption("CYBER", "Cyber Neon", isVideoSignature = true, particlePreset = MomiVideoEffects.FilterParticlePreset.NEON_SPARKS),
+        MomiFilterOption("EMERALD", "Emerald Film", isVideoSignature = true, particlePreset = MomiVideoEffects.FilterParticlePreset.FIREFLIES),
+        MomiFilterOption("ROSE", "Rose Quartz", isVideoSignature = true, particlePreset = MomiVideoEffects.FilterParticlePreset.ROSE_PETALS),
+        MomiFilterOption("MATTE_FILM", "Matte Film", isVideoSignature = true, particlePreset = MomiVideoEffects.FilterParticlePreset.FILM_DUST),
+        MomiFilterOption("DREAMY", "Dreamy", isVideoSignature = true, particlePreset = MomiVideoEffects.FilterParticlePreset.STARLIGHT),
+        MomiFilterOption("VHS", "Retro VHS", isVideoSignature = true, particlePreset = MomiVideoEffects.FilterParticlePreset.VHS_STATIC)
     )
+
+    fun particlePresetForFilter(filterTag: String): MomiVideoEffects.FilterParticlePreset =
+        MomiVideoEffects.particlePresetForFilter(filterTag)
 
     fun extractHashtags(caption: String, extraTags: List<String> = emptyList()): List<String> {
         val parsed = Regex("#([a-zA-Z0-9_]+)")
@@ -409,13 +413,15 @@ object MediaAssets {
         brightness: Float = 0f,
         contrast: Float = 1f,
         warmth: Float = 0f,
-        includeCreativeShader: Boolean = true
+        includeCreativeShader: Boolean = true,
+        includeParticles: Boolean = false
     ): List<androidx.media3.common.Effect> = MomiVideoEffects.buildVideoEffects(
         filterTag = filterTag,
         brightness = brightness,
         contrast = contrast,
         warmth = warmth,
-        includeCreativeShader = includeCreativeShader
+        includeCreativeShader = includeCreativeShader,
+        includeParticles = includeParticles
     )
 
     /**
@@ -1145,7 +1151,8 @@ object MediaAssets {
             filterTag = filterTag,
             brightness = brightness,
             contrast = contrast,
-            warmth = warmth
+            warmth = warmth,
+            includeParticles = true
         )
         val hasVisualFilter = filterEffects.isNotEmpty()
         if (!plan.shouldTranscode && !hasVisualFilter) {

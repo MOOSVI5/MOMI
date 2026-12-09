@@ -197,6 +197,7 @@ fun MomiVideoPlayer(
     contrast: Float = 1f,
     warmth: Float = 0f,
     applyVideoFilterEffects: Boolean = true,
+    showParticles: Boolean = true,
     isPrebuffering: Boolean = false,
     videoUrl: String? = null,
     fallbackImageUrl: String? = null,
@@ -374,6 +375,7 @@ fun MomiVideoPlayer(
             imageUrl = fallbackImageUrl,
             filterTag = filterTag,
             customColorFilter = livePosterColorFilter,
+            showParticles = false,
             contentDescription = "Video preview",
             contentScale = contentScale,
             modifier = Modifier
@@ -771,6 +773,13 @@ fun MomiVideoPlayer(
                 }
             }
             }
+        }
+        if (showParticles && applyVideoFilterEffects && !isPrebakedVideo) {
+            FilterParticleOverlay(
+                filterTag = filterTag,
+                animate = isPlaying && !userPaused,
+                modifier = Modifier.fillMaxSize()
+            )
         }
         if (!isPlaying && activeUri != null && !playbackFailed) {
             Box(

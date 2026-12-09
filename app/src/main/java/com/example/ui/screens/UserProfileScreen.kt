@@ -481,6 +481,8 @@ fun UserProfileScreen(
                                     imageData = post.imageData,
                                     imageUrl = post.imageUrl,
                                     filterTag = post.filterTag,
+                                    animateParticles = false,
+                                    particleDensityScale = 0.45f,
                                     contentDescription = "Post by ${post.authorUsername}",
                                     modifier = Modifier.fillMaxSize()
                                 )

@@ -36,7 +36,10 @@ fun StoryColorBackground(
     filterTag: String = "NONE",
     brightness: Float = 0f,
     contrast: Float = 1f,
-    warmth: Float = 0f
+    warmth: Float = 0f,
+    showParticles: Boolean = true,
+    animateParticles: Boolean = true,
+    particleDensityScale: Float = 1f
 ) {
     val option = com.example.util.StoryBackgroundCatalog.byKey(backgroundColorKey)
         ?: com.example.util.StoryBackgroundCatalog.options.first()
@@ -85,6 +88,14 @@ fun StoryColorBackground(
                     )
                 )
         )
+        if (showParticles) {
+            FilterParticleOverlay(
+                filterTag = filterTag,
+                animate = animateParticles,
+                densityScale = particleDensityScale,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 

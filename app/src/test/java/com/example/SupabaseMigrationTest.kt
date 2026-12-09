@@ -1104,17 +1104,40 @@ class SupabaseMigrationTest {
             .filter { it.tag != "NONE" }
             .forEach { option ->
                 assertNotNull("Expected ColorFilter for ${option.tag}", com.example.util.MediaAssets.colorFilterForTag(option.tag))
-                val effects = com.example.util.MediaAssets.videoEffectsForFilter(option.tag)
-                assertTrue("Expected Media3 Effect for ${option.tag}", effects.isNotEmpty())
+                assertTrue(
+                    "Expected ParticlePreset for ${option.tag}",
+                    option.particlePreset != com.example.util.MomiVideoEffects.FilterParticlePreset.NONE
+                )
+                assertEquals(
+                    option.particlePreset,
+                    com.example.util.MediaAssets.particlePresetForFilter(option.tag)
+                )
+                val previewEffects = com.example.util.MediaAssets.videoEffectsForFilter(option.tag, includeParticles = false)
+                assertTrue("Expected Media3 Effect for ${option.tag}", previewEffects.isNotEmpty())
+                val exportEffects = com.example.util.MediaAssets.videoEffectsForFilter(option.tag, includeParticles = true)
+                assertTrue("Expected Media3 export Effect with particles for ${option.tag}", exportEffects.size == 2)
                 if (option.tag in signatureTags) {
                     assertTrue("Expected signature flag for ${option.tag}", option.isVideoSignature)
                 }
             }
 
+        assertEquals(
+            com.example.util.MomiVideoEffects.FilterParticlePreset.NONE,
+            com.example.util.MediaAssets.particlePresetForFilter("NONE")
+        )
         assertEquals(2, com.example.util.MediaAssets.videoEffectsForFilter("TEAL_ORANGE").size)
         assertEquals(2, com.example.util.MediaAssets.videoEffectsForFilter("VHS").size)
         assertEquals(2, com.example.util.MediaAssets.videoEffectsForFilter("CYBER").size)
         assertTrue(com.example.util.MediaAssets.videoEffectsForFilter("NONE", brightness = 0.12f, contrast = 1.15f, warmth = -0.15f).isNotEmpty())
+
+        val starlightSeeds = com.example.ui.components.ParticleOverlayEngine.generateSeeds(
+            com.example.util.MomiVideoEffects.FilterParticlePreset.STARLIGHT,
+            count = 20
+        )
+        assertEquals(20, starlightSeeds.size)
+        assertTrue(starlightSeeds.all { it.x0 in 0f..1f && it.y0 in 0f..1f })
+        assertEquals(0.25f, com.example.ui.components.ParticleOverlayEngine.wrapUnit(-0.75f), 0.001f)
+        assertEquals(0.25f, com.example.ui.components.ParticleOverlayEngine.wrapUnit(1.25f), 0.001f)
 
         val colMajor = com.example.util.MomiVideoEffects.toColumnMajor4x4(
             floatArrayOf(
@@ -1144,6 +1167,10 @@ class SupabaseMigrationTest {
             java.io.File("docs/styles.css"),
             java.io.File("../docs/styles.css")
         ).first { it.exists() }.readText()
+
+        assertTrue(webJs.contains("setupParticleOverlays"))
+        assertTrue(webJs.contains("FilterParticleLabels"))
+        assertTrue(webCss.contains(".momi-particle-canvas"))
 
         signatureTags.forEach { tag ->
             assertTrue("Missing $tag in supabase/schema.sql", schemaSql.contains("'$tag'"))

@@ -600,6 +600,8 @@ private fun ExploreGridTile(
             imageData = post.imageData,
             imageUrl = post.imageUrl,
             filterTag = post.filterTag,
+            animateParticles = false,
+            particleDensityScale = 0.45f,
             contentDescription = "Explore post by ${post.authorUsername}",
             modifier = Modifier.fillMaxSize()
         )
@@ -677,6 +679,8 @@ private fun ExploreNoteCard(
                     imageData = post.imageData,
                     imageUrl = post.imageUrl,
                     filterTag = post.filterTag,
+                    animateParticles = false,
+                    particleDensityScale = 0.5f,
                     contentDescription = "Explore note by ${post.authorUsername}",
                     modifier = Modifier.fillMaxSize()
                 )

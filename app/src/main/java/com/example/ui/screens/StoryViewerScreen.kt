@@ -208,6 +208,7 @@ fun StoryViewerScreen(
                 StoryColorBackground(
                     backgroundColorKey = effectiveBgKey,
                     filterTag = effectiveFilterTag,
+                    animateParticles = !isPaused,
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("story_viewer_color_canvas")
@@ -219,6 +220,7 @@ fun StoryViewerScreen(
                     imageData = currentStory.imageData,
                     imageUrl = currentStory.imageUrl,
                     filterTag = effectiveFilterTag,
+                    animateParticles = !isPaused,
                     contentDescription = "Story by ${currentStory.username}",
                     modifier = Modifier.fillMaxSize()
                 )
